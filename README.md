@@ -6,7 +6,7 @@ Reroll is a free, open-source Windows companion for **League of Legends ARAM: Ma
 
 - Detects the League client, Mayhem champion selection and in-game offers automatically.
 - Recognizes augment and Stat Anvil cards locally using the upstream PaddleOCR-based vision pipeline.
-- Displays mode-specific champion ranks, full-width augment headers with localized icons, pick frequency, popularity rank, sample sizes and stage-level frequencies where available, plus static augment categories. A notebook lets you confirm selections and highlights shared categories on later offers.
+- Displays mode-specific champion ranks, full-width augment headers with localized icons, champion-specific pick share, full-catalogue popularity rank, color-coded selection-frequency tiers and sample sizes, plus static augment categories. A notebook lets you confirm selections and highlights shared categories on later offers.
 - Presents Mayhem build archetypes, core and situational items, and enemy damage context from cached champion profiles. Item sets can be exported for manual import in League.
 - Records observed Mayhem matches, K/D/A and known outcomes to local SQLite. The recorder can only track matches while Reroll is running.
 - Supports configurable compact overlays directly above the detected cards, opacity, scale, position, system tray, optional Windows startup and signed app updates.
