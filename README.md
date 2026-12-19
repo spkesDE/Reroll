@@ -88,14 +88,6 @@ Data requests use a patch-aware local cache, with idle refresh and backoff. Rero
 
 GitHub Actions runs linting, formatting, Clippy and tests. The release workflow packages the Windows installer and a portable zip and creates a draft release with signed updater metadata, using the fork's own key and GitHub Releases feed. Installed copies check for signed releases, and installation is user-initiated. Portable copies open the release page.
 
-To release a new version:
-
-1. Run `pnpm bump <version>` (for example `pnpm bump 2.0.3`). It sets the version in `tauri.conf.json`, `package.json`, `Cargo.toml` and `Cargo.lock`.
-2. Commit and push to `main`. The Release workflow runs CI, builds and signs the installer and the portable zip, and creates a **draft** release `v<version>`.
-3. Check the draft on GitHub and publish it. Only then does GitHub create the tag, and installed copies see the update.
-
-The repository needs the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. A push without a new version does not build a release. To rebuild an unpublished version, delete its draft and run the Release workflow by hand.
-
 Local data lives under `%LOCALAPPDATA%\com.spkesde.reroll` or the portable copy's `data` directory. The old upstream application uses a different identifier. Legacy dataset folders are readable until replaced by a validated SQLite dataset.
 
 See the [technical roadmap](docs/roadmap.md), [provider investigation](docs/providers.md), and [architecture](docs/architecture.md) for details.
