@@ -6,6 +6,18 @@ Reroll is a free, open-source Windows companion for **League of Legends ARAM: Ma
 
 <table>
   <tr>
+    <th width="50%">Augment offer</th>
+    <th width="50%">Stat anvil</th>
+  </tr>
+  <tr>
+    <td valign="top" align="center">
+      <img src="docs/screenshots/overlay-augments.png" alt="Augment headers" width="420">
+    </td>
+    <td valign="top" align="center">
+      <img src="docs/screenshots/overlay-stat-anvil.png" alt="Stat anvil headers" width="420">
+    </td>
+  </tr>
+  <tr>
     <th width="50%">Main window</th>
     <th width="50%">Item build</th>
   </tr>
@@ -20,14 +32,6 @@ Reroll is a free, open-source Windows companion for **League of Legends ARAM: Ma
     </td>
   </tr>
 </table>
-
-**Augment offer**
-
-<img src="docs/screenshots/overlay-augments.png" alt="Augment headers" width="800">
-
-**Stat anvil**
-
-<img src="docs/screenshots/overlay-stat-anvil.png" alt="Stat anvil headers" width="780">
 
 <sub>Demo mode, sample data.</sub>
 
