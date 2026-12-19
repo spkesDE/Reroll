@@ -12,6 +12,9 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AugmentOverlayCard: typeof import('./src/components/AugmentOverlayCard.vue')['default']
+    ChampionOverride: typeof import('./src/components/ChampionOverride.vue')['default']
+    ItemBuildPanel: typeof import('./src/components/ItemBuildPanel.vue')['default']
+    ItemTile: typeof import('./src/components/ItemTile.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SectionCard: typeof import('./src/components/SectionCard.vue')['default']

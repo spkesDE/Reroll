@@ -90,7 +90,10 @@ const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
     <SectionCard title="Stat anvils">
       <dl class="details">
         <dt>Shards</dt>
-        <dd>{{ s.anvil.shardsLoaded }}</dd>
+        <dd>
+          {{ s.anvil.shardsLoaded }}
+          {{ s.anvil.shardsSource ? `· ${s.anvil.shardsSource}` : "" }}
+        </dd>
         <dt>Group / tier</dt>
         <dd>{{ s.anvil.group ?? "—" }} / {{ s.anvil.tier ?? "—" }}</dd>
         <dt>Status</dt>

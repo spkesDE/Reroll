@@ -61,6 +61,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
             augment_icons::get_augment_icons,
+            augment_icons::get_item_icons,
+            augment_icons::get_champion_icons,
             commands::get_config,
             commands::save_settings,
             commands::update_statistics,
@@ -70,6 +72,9 @@ pub fn run() {
             providers::export_build,
             history::get_history,
             commands::set_selected_augments,
+            commands::set_champion_override,
+            commands::get_champions,
+            commands::set_item_build_position,
             commands::get_chat_status,
             commands::set_chat_status,
             commands::report_frontend_error,
@@ -136,12 +141,21 @@ pub fn run() {
                     // Owned by this task alone: nothing else places the overlay.
                     let mut overlay_state = OverlayState::default();
                     loop {
+                        // Alt + Caps Lock over the game: the item build panel shows and the whole
+                        // overlay takes the mouse, so the panel can be dragged. Only read, never sent.
+                        let moving = overlay::move_keys_held(&handle);
                         let (target, has_content, buttons) = {
-                            let st = engine.lock();
-                            (st.overlay_target(), st.overlay_has_content(), st.champ_select.clickable_screen_rects())
+                            let mut st = engine.lock();
+                            let target = st.overlay_target();
+                            st.item_build_moving = moving
+                                && target == OverlayTarget::Game
+                                && st.item_build_view().is_some()
+                                && st.settings.item_build_overlay;
+                            (target, st.overlay_has_content(), st.champ_select.clickable_screen_rects())
                         };
+                        let whole = engine.lock().item_build_moving;
                         let status = overlay::sync(&handle, &mut overlay_state, target, has_content);
-                        overlay::sync_click_through(&handle, &mut overlay_state, &buttons);
+                        overlay::sync_click_through(&handle, &mut overlay_state, &buttons, whole && status.visible);
                         engine.lock().overlay_status = status;
                         let idle = target == OverlayTarget::None && !status.visible;
                         tokio::time::sleep(if idle { PLACE_EVERY_IDLE } else { PLACE_EVERY }).await;

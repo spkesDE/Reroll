@@ -40,6 +40,18 @@ pub struct Settings {
     pub overlay_enabled: bool,
     /// Condensed overlay header without the detailed frequency and sample rows.
     pub simple_mode: bool,
+    /// Show the item build panel over the game while the player can shop (dead, or the opening
+    /// seconds). Showing any overlay over the game makes Windows compose it, see
+    /// `EngineState::overlay_has_content`, so this is a setting.
+    pub item_build_overlay: bool,
+    /// Keep the item build panel over the game the whole match, not only while shopping. Costs the
+    /// game its independent flip for the whole match, see `EngineState::overlay_has_content`.
+    pub item_build_always: bool,
+    /// The item build panel shows icons only: no names, labels or rates.
+    pub item_build_compact: bool,
+    /// Where the player dragged the item build panel: its top-left corner as a fraction of the game
+    /// window, `[x, y]`, each 0–1. `None` is the default place on the right.
+    pub item_build_position: Option<[f32; 2]>,
     /// Accept the ready check one second after a game is found. Any queue.
     pub auto_accept: bool,
     /// Closing the companion window hides it to the tray instead of quitting.
@@ -66,6 +78,10 @@ impl Default for Settings {
             manage_item_sets: false,
             overlay_enabled: true,
             simple_mode: false,
+            item_build_overlay: true,
+            item_build_always: false,
+            item_build_compact: false,
+            item_build_position: None,
             auto_accept: false,
             keep_in_tray: false,
             start_minimized: false,
@@ -221,6 +237,10 @@ mod tests {
                 "autoAccept",
                 "autoUpdateStatistics",
                 "checkUpdatesOnStartup",
+                "itemBuildAlways",
+                "itemBuildCompact",
+                "itemBuildOverlay",
+                "itemBuildPosition",
                 "keepInTray",
                 "leagueDir",
                 "manageItemSets",

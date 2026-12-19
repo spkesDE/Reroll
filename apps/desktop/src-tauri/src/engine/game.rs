@@ -123,6 +123,10 @@ fn start_session(st: &mut EngineState, data: &AllGameData) {
 }
 
 fn end_session(st: &mut EngineState) {
+    // A hand-picked champion was for that game only.
+    st.champion_override = None;
+    // A new game may try the cache again.
+    st.static_cache_miss = None;
     if let Some(game) = st.game.take() {
         st.log_event(format!("game ended at {:.0}s; highest stage {}", game.last_game_time, game.offers.stages_seen()));
     }

@@ -569,6 +569,7 @@ mod tests {
                 unmatched: Vec::new(),
                 champion_ids: std::collections::HashMap::new(),
                 champion_names: std::collections::HashMap::new(),
+                champion_icon_urls: std::collections::HashMap::new(),
                 offline: false,
             });
             let me = Player { riot_id: "Me#1".into(), level: 1, ..Default::default() };

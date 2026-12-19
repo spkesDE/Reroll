@@ -27,14 +27,15 @@ export const ANVIL_MAP = "map12-bin";
  * Every bin the stat anvil shards have been found in, by `kind` and path under the patch.
  *
  * Up to 16.21 they were in the ARAM map bin. On 16.22 Riot moved all 34 into a bin of their own,
- * whose name CommunityDragon's hash list does not know yet, so it is published under its path hash
- * in `game/unknown/`. The hash is of the real path, so it holds from patch to patch; once
- * CommunityDragon names the file it moves and this entry 404s, and that is the moment to add the
- * named path here. Checked on 16.21 and 16.22.
+ * whose name CommunityDragon's hash list did not know yet, so it was published under its path hash
+ * in `game/unknown/`. From 16.23 CommunityDragon names it, `game/maps/modespecificdata/
+ * statanvils.bin.json`, and the hashed path 404s. The older entries stay for older patches. Checked
+ * on 16.21, 16.22 and 16.24.
  */
 export const ANVIL_BINS: readonly { kind: string; path: string }[] = [
   { kind: ANVIL_MAP, path: "game/data/maps/shipping/map12/map12.bin.json" },
   { kind: "anvil-bin-507cdd64276919f5", path: "game/unknown/507cdd64276919f5.bin.json" },
+  { kind: "anvil-bin-statanvils", path: "game/maps/modespecificdata/statanvils.bin.json" },
 ];
 
 /** Where an aramkit document lives, under aramkit's base URL. */

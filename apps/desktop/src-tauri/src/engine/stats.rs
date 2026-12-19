@@ -285,6 +285,7 @@ mod tests {
             unmatched: vec![],
             champion_ids: Default::default(),
             champion_names: Default::default(),
+            champion_icon_urls: Default::default(),
             offline: false,
         }
     }

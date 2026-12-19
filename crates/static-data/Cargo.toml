@@ -12,5 +12,6 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 log.workspace = true
-reqwest.workspace = true
+# gzip: the string table the stat anvil names come from is 32 MB as JSON, a fraction compressed.
+reqwest = { workspace = true, features = ["gzip"] }
 tokio.workspace = true

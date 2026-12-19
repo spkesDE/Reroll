@@ -73,10 +73,14 @@ pub async fn run(engine: Arc<Engine>) {
                     }
                     st.client.error = None;
                     if locale.is_some() && st.client.locale != locale {
+                        // Names must be in the game's language: reload for a new language. Not for
+                        // `en_US` after none, which are the same files: during a game nothing is
+                        // reloaded, so dropping them would leave the game without data.
+                        if !same_vocabulary(st.client.locale.as_deref(), locale.as_deref()) {
+                            st.static_data = None;
+                            st.static_error = None;
+                        }
                         st.client.locale = locale;
-                        // Names must be in the game's language: reload for the new locale.
-                        st.static_data = None;
-                        st.static_error = None;
                     }
                     st.log_event(format!("League client found on port {}", d.credentials.port));
                     drop(st);
@@ -199,20 +203,34 @@ pub async fn run(engine: Arc<Engine>) {
 
 /// Starts a background load when there is no static data for the current locale. After a
 /// failure only `force` retries, so the 1 Hz loop does not hammer CommunityDragon.
+///
+/// During a game the load reads the local cache and nothing else, so nothing in play waits on the
+/// network; one that finds nothing is not repeated in that game (`static_cache_miss`). That covers
+/// an app started, or a language switched, in the middle of a game.
 pub fn ensure_static_data(engine: &Arc<Engine>, force: bool) {
-    let locale = {
+    let (locale, in_game) = {
         let mut st = engine.lock();
-        if st.game.is_some() || st.static_data.is_some() || st.static_loading || (st.static_error.is_some() && !force) {
+        let in_game = st.game.is_some();
+        if st.static_data.is_some() || st.static_loading {
+            return;
+        }
+        if in_game {
+            let dir = static_data::cdragon::locale_dir(st.client.locale.as_deref());
+            if st.static_cache_miss.as_deref() == Some(dir.as_str()) {
+                return;
+            }
+        } else if st.static_error.is_some() && !force {
             return;
         }
         st.static_loading = true;
-        st.client.locale.clone()
+        (st.client.locale.clone(), in_game)
     };
     let engine = engine.clone();
     tauri::async_runtime::spawn(async move {
         let cd = CDragon::new(engine.cache_dir.clone());
+        let cd = if in_game { cd.cache_only() } else { cd };
         let result = cd.load(locale.as_deref()).await;
-        let (item_names, item_categories) = if let Ok(data) = &result {
+        let (item_names, item_categories, item_icon_urls) = if let Ok(data) = &result {
             cd.items(&data.patch, &data.locale).await.unwrap_or_default()
         } else {
             Default::default()
@@ -221,8 +239,10 @@ pub fn ensure_static_data(engine: &Arc<Engine>, force: bool) {
         st.static_loading = false;
         // The locale can arrive while this load is in flight (the first tick starts one before the
         // client is found). Keeping it would pin the vocabulary to the wrong language for the whole
-        // session; dropping it lets the next tick load the right one.
-        if st.client.locale != locale {
+        // session; dropping it lets the next tick load the right one. Only a different *language* is
+        // dropped: `en_US` and no locale are the same files, and a load dropped for nothing during a
+        // game is not retried until the game ends, which leaves the whole game without data.
+        if !same_vocabulary(st.client.locale.as_deref(), locale.as_deref()) {
             let msg = format!(
                 "static data for {} discarded: the game's locale is now {}",
                 locale.as_deref().unwrap_or("default"),
@@ -233,9 +253,21 @@ pub fn ensure_static_data(engine: &Arc<Engine>, force: bool) {
         }
         match result {
             Ok(data) => {
+                st.static_cache_miss = None;
+                if in_game {
+                    let msg =
+                        format!("static data for {} {} loaded from the cache during a game", data.patch, data.locale);
+                    st.log_event(msg);
+                }
                 st.item_names = item_names;
                 st.item_categories = item_categories;
+                st.item_icon_urls = item_icon_urls;
                 st.set_static_data(data);
+            }
+            // Not an error to show: outside the game the normal load, with downloads, follows.
+            Err(e) if in_game => {
+                st.static_cache_miss = Some(static_data::cdragon::locale_dir(locale.as_deref()));
+                st.log_event(format!("no cached static data to load during the game: {e}"));
             }
             Err(e) => {
                 st.static_error = Some(e.to_string());
@@ -243,6 +275,11 @@ pub fn ensure_static_data(engine: &Arc<Engine>, force: bool) {
             }
         }
     });
+}
+
+/// Do two game locales read the same CommunityDragon files?
+fn same_vocabulary(a: Option<&str>, b: Option<&str>) -> bool {
+    static_data::cdragon::locale_dir(a) == static_data::cdragon::locale_dir(b)
 }
 
 /// Retry backoff after a failed static-data load, so the client loop does not hammer CDragon.
@@ -276,12 +313,13 @@ pub async fn static_retry_loop(engine: Arc<Engine>) {
             if let Ok(current) = cd.current_patch().await {
                 if patch.as_deref() != Some(&current) && !crate::providers::busy(&engine.lock()) {
                     if let Ok(data) = cd.load(locale.as_deref()).await {
-                        let (item_names, item_categories) =
+                        let (item_names, item_categories, item_icon_urls) =
                             cd.items(&data.patch, &data.locale).await.unwrap_or_default();
                         let mut st = engine.lock();
                         if st.client.locale == locale && !crate::providers::busy(&st) {
                             st.item_names = item_names;
                             st.item_categories = item_categories;
+                            st.item_icon_urls = item_icon_urls;
                             st.set_static_data(data);
                             st.dataset.update_requested = true;
                             st.opgg_update_requested = true;
@@ -300,7 +338,7 @@ async fn retry_champion_index(engine: &Arc<Engine>, patch: &str) {
     let result = CDragon::new(engine.cache_dir.clone()).champions(patch).await;
     let mut st = engine.lock();
     match result {
-        Ok((ids, names)) => {
+        Ok((ids, names, icons)) => {
             // The static data may have been replaced while this ran (a locale change reloads it).
             // Only fill in the index it was fetched for, and only if it is still missing.
             let Some(current) = st.static_data.as_ref().filter(|d| d.patch == patch && d.champion_ids.is_empty())
@@ -310,6 +348,7 @@ async fn retry_champion_index(engine: &Arc<Engine>, patch: &str) {
             let mut data = StaticData::clone(current);
             data.champion_ids = ids;
             data.champion_names = names;
+            data.champion_icon_urls = icons;
             st.static_data = Some(Arc::new(data));
             st.log_event(format!("champion index for {patch} loaded on retry"));
         }
@@ -321,6 +360,14 @@ async fn retry_champion_index(engine: &Arc<Engine>, patch: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn en_us_and_no_locale_share_their_static_data() {
+        assert!(same_vocabulary(None, Some("en_US")));
+        assert!(same_vocabulary(Some("en_US"), None));
+        assert!(!same_vocabulary(None, Some("de_DE")));
+        assert!(!same_vocabulary(Some("en_US"), Some("de_DE")));
+    }
 
     #[test]
     fn a_refused_connection_is_a_closed_client_at_once() {

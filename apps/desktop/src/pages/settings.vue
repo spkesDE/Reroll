@@ -55,6 +55,35 @@ async function setChat(value: ChatStatus) {
             })
           "
         />
+        <SettingToggle
+          label="Item build panel while shopping (dead, first 60 s)"
+          :model-value="cfg.itemBuildOverlay"
+          @update:model-value="
+            save({
+              itemBuildOverlay: $event,
+            })
+          "
+        />
+        <SettingToggle
+          label="Keep item build panel up all match"
+          description="Any visible overlay makes Windows compose the game, which can cost it its vsync."
+          :disabled="!cfg.itemBuildOverlay"
+          :model-value="cfg.itemBuildAlways"
+          @update:model-value="
+            save({
+              itemBuildAlways: $event,
+            })
+          "
+        />
+        <SettingToggle
+          label="Compact item build (icons only)"
+          :model-value="cfg.itemBuildCompact"
+          @update:model-value="
+            save({
+              itemBuildCompact: $event,
+            })
+          "
+        />
         <label class="range-row">
           Opacity
           <strong>{{ Math.round(cfg.overlayOpacity * 100) }}%</strong>

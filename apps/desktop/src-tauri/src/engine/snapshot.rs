@@ -29,6 +29,8 @@ pub struct AppSnapshot {
     pub providers: crate::providers::ProviderStatus,
     /// The stat anvil offer on screen, ranked for the champion.
     pub anvil: AnvilView,
+    /// Item build choices for this Mayhem game, against the local player's inventory.
+    pub item_build: Option<super::item_build::ItemBuildView>,
     pub diagnostics: DiagnosticsView,
 }
 
@@ -51,6 +53,11 @@ pub struct DiagnosticsView {
 #[serde(rename_all = "camelCase")]
 pub struct OverlayOptions {
     pub simple_mode: bool,
+    pub item_build_compact: bool,
+    /// The dragged place of the item build panel, `[x, y]` as fractions of the game window.
+    pub item_build_position: Option<[f32; 2]>,
+    /// The panel is being moved (Alt + Caps Lock held): show it, and let it be dragged.
+    pub item_build_moving: bool,
     pub overlay_opacity: f32,
     pub overlay_scale: f32,
     pub overlay_offset_y: i32,
@@ -75,6 +82,8 @@ pub struct AnvilView {
     pub status: Option<String>,
     /// Shards known for this patch and locale; 0 until the catalogue arrives.
     pub shards_loaded: usize,
+    /// Where the shard list came from: `service` or `CommunityDragon`.
+    pub shards_source: Option<&'static str>,
     pub rankings_saved_at: Option<i64>,
     pub error: Option<String>,
     /// How the enemy team deals its damage, once known.
@@ -265,6 +274,10 @@ impl From<&FrameMatch> for CardFrameView {
 #[serde(rename_all = "camelCase")]
 pub struct ChampionPrepView {
     pub champion_id: Option<i64>,
+    /// The champion chosen by hand over detection, if any.
+    pub override_id: Option<i64>,
+    /// What detection says (client lock-in, else the game), whatever the override.
+    pub detected_id: Option<i64>,
     /// Every pool and the build have arrived.
     pub ready: bool,
     pub loading: bool,

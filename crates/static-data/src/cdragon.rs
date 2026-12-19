@@ -28,6 +28,9 @@ pub struct StaticData {
     /// Riot champion id → display name, so a badge can say who it is sitting on.
     #[serde(default)]
     pub champion_names: std::collections::HashMap<i64, String>,
+    /// Riot champion id → patch-pinned CommunityDragon icon URL, from `squarePortraitPath`.
+    #[serde(default)]
+    pub champion_icon_urls: std::collections::HashMap<i64, String>,
     /// True when the patch could not be resolved online and a cached one was used.
     pub offline: bool,
 }
@@ -45,13 +48,17 @@ impl StaticData {
 
 /// What `champion-summary.json` reduces to: [`StaticData::champion_ids`] and
 /// [`StaticData::champion_names`].
-pub type ChampionIndex = (HashMap<String, i64>, HashMap<i64, String>);
-pub type ItemCatalogue = (HashMap<i64, String>, HashMap<i64, Vec<String>>);
+/// The third map is [`StaticData::champion_icon_urls`].
+pub type ChampionIndex = (HashMap<String, i64>, HashMap<i64, String>, HashMap<i64, String>);
+/// Item display names, categories and patch-pinned icon URLs, all keyed by item ID.
+pub type ItemCatalogue = (HashMap<i64, String>, HashMap<i64, Vec<String>>, HashMap<i64, String>);
 
 pub struct CDragon {
     http: reqwest::Client,
     base: String,
     cache_dir: PathBuf,
+    /// Read the cache and nothing else: no patch lookup, no download. See [`CDragon::cache_only`].
+    cache_only: bool,
 }
 
 /// `16.19.712.1234` → `16.19`, the form CommunityDragon uses for patch directories.
@@ -85,7 +92,14 @@ impl CDragon {
             .user_agent(concat!("aram-mayhem-tracker/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("static HTTP client configuration");
-        Self { http, base: base.trim_end_matches('/').into(), cache_dir: cache_dir.into() }
+        Self { http, base: base.trim_end_matches('/').into(), cache_dir: cache_dir.into(), cache_only: false }
+    }
+
+    /// The same, from the cache alone: the newest cached patch, and a file that is not cached is an
+    /// error rather than a download. For loading during a game, where nothing may go to the network.
+    pub fn cache_only(mut self) -> Self {
+        self.cache_only = true;
+        self
     }
 
     fn icon_base(&self, patch: &str) -> String {
@@ -151,6 +165,9 @@ impl CDragon {
             }
         }
         let url = format!("{}/{patch}/{GAME_DATA}/{locale}/v1/{file}", self.base);
+        if self.cache_only {
+            return Err(StaticDataError::Http { url, message: "not cached, and downloads are off".into() });
+        }
         let bytes = self.get_bytes(&url).await?;
         // Decoded before it is stored, so a bad response is never what the cache holds.
         let value = decode(&bytes)?;
@@ -185,29 +202,123 @@ impl CDragon {
     /// static data is fine without it, and reloading all of it to get this back would be wasteful.
     pub async fn champions(&self, patch: &str) -> Result<ChampionIndex, StaticDataError> {
         let champions: Vec<ChampionSummary> = self.file(patch, "default", "champion-summary.json").await?;
-        Ok((crate::champions::index(&champions), crate::champions::names(&champions)))
+        let icon_base = self.icon_base(patch);
+        let icons = champions
+            .iter()
+            .filter(|c| c.id > 0)
+            .map(|c| (c.id, crate::augments::icon_url(&icon_base, &c.square_portrait_path)))
+            .filter(|(_, url)| !url.is_empty())
+            .collect();
+        Ok((crate::champions::index(&champions), crate::champions::names(&champions), icons))
+    }
+
+    /// The stat anvil catalogue for `patch`, named in `locale` (`en_us`, `fr_fr`), read from the
+    /// game bins and the string table the way the caching service does (see [`crate::anvils`]).
+    /// For when the service has none. Built once per patch and locale and cached; the 32 MB string
+    /// table itself is not kept.
+    pub async fn anvil_catalogue(
+        &self,
+        patch: &str,
+        locale: &str,
+    ) -> Result<crate::anvils::AnvilCatalogue, StaticDataError> {
+        use crate::anvils::{catalogue, names_from_table, shards_from_bin, AnvilCatalogue, ANVIL_BINS};
+        let refuse = |message: String| StaticDataError::Decode { file: "stat anvils".into(), message };
+        // It goes into a URL and a file name.
+        if locale.is_empty() || !locale.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+            return Err(refuse(format!("not a locale: {locale}")));
+        }
+        let path = self.cache_dir.join(patch).join("anvils").join(format!("{locale}.json"));
+        if let Ok(bytes) = tokio::fs::read(&path).await {
+            match serde_json::from_slice::<AnvilCatalogue>(&bytes) {
+                Ok(c) if !c.shards.is_empty() => return Ok(c),
+                _ => {
+                    log::warn!("cached {} is unusable; building it again", path.display());
+                    let _ = tokio::fs::remove_file(&path).await;
+                }
+            }
+        }
+        if self.cache_only {
+            return Err(refuse("not cached, and downloads are off".into()));
+        }
+        // Newest place first; a bin that is not in this patch is a 404 and the next is tried.
+        let mut raw = Vec::new();
+        for bin in ANVIL_BINS {
+            let url = format!("{}/{patch}/{bin}", self.base);
+            let Some(bytes) = self.get_optional(&url, Duration::from_secs(60)).await? else { continue };
+            let doc: serde_json::Value = serde_json::from_slice(&bytes)
+                .map_err(|e| StaticDataError::Decode { file: bin.into(), message: e.to_string() })?;
+            raw = shards_from_bin(&doc).map_err(refuse)?;
+            if !raw.is_empty() {
+                break;
+            }
+        }
+        if raw.is_empty() {
+            return Err(refuse(format!("no stat anvil shards in any known bin for {patch}")));
+        }
+        let url = format!("{}/{patch}/game/{locale}/data/menu/en_us/lol.stringtable.json", self.base);
+        let table = self
+            .get_optional(&url, Duration::from_secs(180))
+            .await?
+            .ok_or_else(|| refuse(format!("no string table for {locale} on {patch}")))?;
+        let wanted = raw.iter().map(|r| r.name_key.clone()).collect();
+        let names = names_from_table(&table, &wanted).map_err(refuse)?;
+        let built = catalogue(patch, locale, &self.base, &raw, &names);
+        match serde_json::to_vec(&built) {
+            Ok(bytes) => {
+                if let Err(e) = write_atomically(&path, &bytes).await {
+                    log::warn!("could not cache the stat anvil catalogue: {e}");
+                }
+            }
+            Err(e) => log::warn!("could not encode the stat anvil catalogue: {e}"),
+        }
+        Ok(built)
+    }
+
+    /// A body, or `None` for a 404. `timeout` replaces the client's 20 s for large files.
+    async fn get_optional(&self, url: &str, timeout: Duration) -> Result<Option<Vec<u8>>, StaticDataError> {
+        let http_err = |e: reqwest::Error| StaticDataError::Http { url: url.into(), message: e.to_string() };
+        let resp = self.http.get(url).timeout(timeout).send().await.map_err(http_err)?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let resp = resp.error_for_status().map_err(http_err)?;
+        Ok(Some(resp.bytes().await.map_err(http_err)?.to_vec()))
     }
 
     /// Localized item display names from the patch-pinned public game-data catalogue.
     pub async fn items(&self, patch: &str, locale: &str) -> Result<ItemCatalogue, StaticDataError> {
         #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct Item {
             id: i64,
             name: String,
             #[serde(default)]
             categories: Vec<String>,
+            #[serde(default)]
+            icon_path: String,
         }
         let items: Vec<Item> = self.file(patch, locale, "items.json").await?;
+        let icon_base = self.icon_base(patch);
         Ok((
             items.iter().map(|item| (item.id, item.name.clone())).collect(),
-            items.into_iter().map(|item| (item.id, item.categories)).collect(),
+            items.iter().map(|item| (item.id, item.categories.clone())).collect(),
+            items
+                .iter()
+                .map(|item| (item.id, crate::augments::icon_url(&icon_base, &item.icon_path)))
+                .filter(|(_, url)| !url.is_empty())
+                .collect(),
         ))
     }
 
     /// Loads both Mayhem pools for the current patch, in the game's locale (augment names must be
     /// in the language OCR will read). Falls back to the newest cached patch when offline.
     pub async fn load(&self, game_locale: Option<&str>) -> Result<StaticData, StaticDataError> {
-        let (patch, offline) = match self.current_patch().await {
+        let lookup = if self.cache_only {
+            Err(StaticDataError::Http { url: format!("{}/latest", self.base), message: "downloads are off".into() })
+        } else {
+            self.current_patch().await
+        };
+        let (patch, offline) = match lookup {
             Ok(p) => (p, false),
             Err(e) => (self.newest_cached_patch().ok_or(e)?, true),
         };
@@ -222,7 +333,7 @@ impl CDragon {
         // Best-effort, because this only enables the statistics lookup — without it the offer is
         // still read and named, so a missing champion-summary.json must not fail the whole load. An
         // empty index is retried on its own with [`CDragon::champions`].
-        let (champion_ids, champion_names) = match self.champions(&patch).await {
+        let (champion_ids, champion_names, champion_icon_urls) = match self.champions(&patch).await {
             Ok(champions) => champions,
             Err(e) => {
                 log::warn!("champion ids unavailable, augment statistics will be skipped until they load: {e}");
@@ -232,7 +343,17 @@ impl CDragon {
         if !offline {
             self.prune_old_patches(&patch);
         }
-        Ok(StaticData { patch, locale, kiwi, kiwi_jade, unmatched, champion_ids, champion_names, offline })
+        Ok(StaticData {
+            patch,
+            locale,
+            kiwi,
+            kiwi_jade,
+            unmatched,
+            champion_ids,
+            champion_names,
+            champion_icon_urls,
+            offline,
+        })
     }
 }
 
@@ -257,6 +378,57 @@ mod tests {
         assert_eq!(locale_dir(None), "default");
         assert_eq!(locale_dir(Some("en_US")), "default");
         assert_eq!(locale_dir(Some("fr_FR")), "fr_fr");
+    }
+
+    /// Against CommunityDragon itself: `cargo test -p static-data -- --ignored live_anvil`.
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn live_anvil_catalogue() {
+        let dir = std::env::temp_dir().join(format!("mayhem-live-anvils-{}", std::process::id()));
+        let cd = CDragon::new(&dir);
+        let patch = cd.current_patch().await.unwrap();
+        for locale in ["en_us", "de_de"] {
+            let started = std::time::Instant::now();
+            let c = cd.anvil_catalogue(&patch, locale).await.unwrap();
+            let count = |t: &str| c.shards.iter().filter(|s| s.tier == t).count();
+            println!(
+                "{patch} {locale}: {} shards ({}/{}/{}) in {:?}, e.g. {:?}",
+                c.shards.len(),
+                count("silver"),
+                count("gold"),
+                count("prismatic"),
+                started.elapsed(),
+                c.shards.iter().take(3).map(|s| (&s.name, &s.values)).collect::<Vec<_>>()
+            );
+            assert!(c.shards.iter().all(|s| s.name != s.id), "unnamed shard in {locale}");
+            // The second time it is the cache.
+            let cached = CDragon::new(&dir).cache_only().anvil_catalogue(&patch, locale).await.unwrap();
+            assert_eq!(cached, c);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cache_only_reads_the_cache_and_never_downloads() {
+        let dir = std::env::temp_dir().join(format!("mayhem-static-cache-only-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (locale, file, body) in [
+            ("default", "augment-lists.json", include_str!("../tests/fixtures/augment-lists.synthetic.json")),
+            ("fr_fr", "cherry-augments.json", include_str!("../tests/fixtures/cherry-augments.synthetic.json")),
+        ] {
+            let p = dir.join("16.19").join(locale);
+            std::fs::create_dir_all(&p).unwrap();
+            std::fs::write(p.join(file), body).unwrap();
+        }
+        let cd = CDragon::new(&dir).cache_only();
+        let data = cd.load(Some("fr_FR")).await.unwrap();
+        assert_eq!((data.patch.as_str(), data.locale.as_str(), data.offline), ("16.19", "fr_fr", true));
+        assert_eq!(data.kiwi.len(), 4);
+        // Not cached: an error that says so, not a download (the real CDragon base is configured).
+        let err = cd.load(Some("de_DE")).await.unwrap_err().to_string();
+        assert!(err.contains("downloads are off"), "{err}");
+        assert!(!dir.join("16.19").join("de_de").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -296,7 +468,7 @@ mod tests {
             r#"[{"id":157,"name":"Yasuo","alias":"Yasuo"},{"id":-1,"name":"None","alias":"None"}]"#,
         )
         .unwrap();
-        let (ids, names) = cd.champions("16.19").await.unwrap();
+        let (ids, names, _) = cd.champions("16.19").await.unwrap();
         assert_eq!(ids.get("yasuo"), Some(&157));
         assert_eq!(names.get(&157).map(String::as_str), Some("Yasuo"));
 

@@ -246,6 +246,12 @@ fn failed(st: &mut super::EngineState, champion_id: i64, dataset: &StoredDataset
 /// Champ select is the point of this, but a game already in progress is used as a fallback so the
 /// app still works when it was started mid-game and never saw a lock-in.
 pub(crate) fn wanted_champion(st: &super::EngineState) -> Option<i64> {
+    // Chosen by hand because detection was wrong: wins over both the client and the game.
+    st.champion_override.or_else(|| detected_champion(st))
+}
+
+/// The champion the client locked, else the one the game reports for the local player.
+pub(crate) fn detected_champion(st: &super::EngineState) -> Option<i64> {
     if let Some(id) = st.client.locked_champion {
         return Some(id);
     }

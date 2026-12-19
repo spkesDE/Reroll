@@ -7,6 +7,7 @@
 //!   `latest` is only used to discover the current patch.
 //! - Pools come from data, never from a hardcoded list.
 
+pub mod anvils;
 pub mod augments;
 pub mod cdragon;
 pub mod champions;

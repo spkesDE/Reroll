@@ -7,6 +7,32 @@ const statsById = computed(() => {
   for (const row of s.value?.stats.offer?.augments ?? []) map.set(row.id, row);
   return map;
 });
+/** The offer's most-picked card, by champion pick share. Only when at least two cards have enough
+ *  picks to compare; low-sample rows never take it. Popularity only, never performance. */
+const mostPickedId = computed(() => {
+  const rows = (s.value?.augments.offer?.cards ?? [])
+    .map((card) => (card ? statsById.value.get(card.id) : undefined))
+    .filter((row) => row?.popularity && !row.popularity.lowSample);
+  if (rows.length < 2) return null;
+  const best = rows.reduce((a, b) =>
+    b!.popularity!.pickShare > a!.popularity!.pickShare ? b : a,
+  );
+  const ties = rows.filter(
+    (r) => r!.popularity!.pickShare === best!.popularity!.pickShare,
+  );
+  return ties.length === 1 ? best!.id : null;
+});
+const itemBuild = computed(() =>
+  s.value?.itemBuild?.showInOverlay ? s.value.itemBuild : null,
+);
+const itemIcons = useItemIcons(itemBuild);
+async function saveItemBuildPosition(position: [number, number]) {
+  try {
+    await invoke("set_item_build_position", { position });
+  } catch (e) {
+    console.warn("Saving the item build position failed", e);
+  }
+}
 const style = (a: CardAnchor) => {
   const width = a.cardWidth * 100;
   const offset = s.value?.options.overlayOffsetX ?? 0;
@@ -110,16 +136,27 @@ watch(
         <template v-for="(card, i) in s.anvil.cards" :key="i">
           <div
             v-if="card && s.augments.cardAnchors?.[i]"
-            class="ov-anvil"
-            :class="{ 'ov-best': card.best }"
+            class="ov-card-position"
             :style="style(s.augments.cardAnchors[i])"
           >
-            <span>◈</span>
-            <strong>{{ card.name }}</strong>
-            <span v-if="card.rank !== null" class="ov-detail-badge">
-              <strong>#{{ card.rank }}</strong>
-              <small>/ {{ s.anvil.rankOf }}</small>
-            </span>
+            <div class="ov-aug ov-anvil" :class="{ 'is-top': card.best }">
+              <div class="ov-aug-head">
+                <div class="ov-aug-icon"><span aria-hidden="true">◈</span></div>
+                <div class="ov-aug-title">
+                  <div class="ov-aug-name">
+                    <strong>{{ card.name }}</strong>
+                    <span v-if="card.best" class="ov-pill">Top ranked</span>
+                  </div>
+                  <small>
+                    {{ s.anvil.group ?? "Stat anvil" }} · hand-authored ranking
+                  </small>
+                </div>
+                <span v-if="card.rank !== null" class="ov-rank-square">
+                  <strong>#{{ card.rank }}</strong>
+                  <small>/{{ s.anvil.rankOf }}</small>
+                </span>
+              </div>
+            </div>
           </div>
         </template>
       </template>
@@ -136,6 +173,7 @@ watch(
               :stats="card ? statsById.get(card.id) : undefined"
               :simple="s.options.simpleMode"
               :category-fit="shared(card)"
+              :most-picked="!!card && card.id === mostPickedId"
             />
           </div>
         </template>
@@ -147,5 +185,15 @@ watch(
         Reading augment cards…
       </div>
     </template>
+    <ItemBuildPanel
+      v-if="s.overlay.target === 'game' && itemBuild"
+      :build="itemBuild"
+      :icons="itemIcons"
+      :game-time="s.game?.gameTime ?? 0"
+      :compact="s.options.itemBuildCompact"
+      :position="s.options.itemBuildPosition"
+      :movable="s.options.itemBuildMoving"
+      @moved="saveItemBuildPosition"
+    />
   </div>
 </template>

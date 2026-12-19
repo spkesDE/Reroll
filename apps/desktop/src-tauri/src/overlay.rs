@@ -239,8 +239,31 @@ pub fn sync(app: &AppHandle, st: &mut OverlayState, target: OverlayTarget, has_c
 /// rectangle while the player is looking at, and clicking on, something else entirely — and taking
 /// that click would swap their champion. Visible without focus is fine; clickable without focus is
 /// not.
+/// Are Alt and Caps Lock both held down, with the game or the overlay in front? The keys move the
+/// item build panel. Their state is read (`GetAsyncKeyState`), never sent or changed, and only
+/// while the game is the foreground window, so typing elsewhere is not looked at.
 #[cfg(windows)]
-pub fn sync_click_through(app: &AppHandle, st: &mut OverlayState, buttons: &[mayhem_core::geometry::PixelRect]) {
+pub fn move_keys_held(app: &AppHandle) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CAPITAL, VK_MENU};
+    let overlay_in_front =
+        app.get_webview_window("overlay").and_then(|w| hwnd_of(&w)).is_some_and(mayhem_vision::windows::is_foreground);
+    let game_in_front = mayhem_vision::windows::find_game_window().is_some_and(mayhem_vision::windows::is_foreground);
+    if !(overlay_in_front || game_in_front) {
+        return false;
+    }
+    // SAFETY: global input-state queries; no window and no pointer of ours is involved.
+    unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 && GetAsyncKeyState(VK_CAPITAL.0 as i32) < 0 }
+}
+
+/// `whole_window` takes the mouse everywhere, not just over the buttons: the item build panel is
+/// being dragged (see [`move_keys_held`]).
+#[cfg(windows)]
+pub fn sync_click_through(
+    app: &AppHandle,
+    st: &mut OverlayState,
+    buttons: &[mayhem_core::geometry::PixelRect],
+    whole_window: bool,
+) {
     let Some(window) = app.get_webview_window("overlay") else { return };
     // The overlay counts too: the webview takes the foreground for the length of a click on one of
     // these buttons (see [`sync`], which hands it back), and the button must stay clickable for the
@@ -248,11 +271,12 @@ pub fn sync_click_through(app: &AppHandle, st: &mut OverlayState, buttons: &[may
     // front, so this does not make it clickable behind another window.
     let focused = mayhem_vision::windows::find_client_window().is_some_and(mayhem_vision::windows::is_foreground)
         || hwnd_of(&window).is_some_and(mayhem_vision::windows::is_foreground);
-    let over = focused
-        && !buttons.is_empty()
-        && mayhem_vision::windows::cursor_position().is_some_and(|(x, y)| {
-            buttons.iter().any(|r| x >= r.x && x < r.x + r.width as i32 && y >= r.y && y < r.y + r.height as i32)
-        });
+    let over = whole_window
+        || focused
+            && !buttons.is_empty()
+            && mayhem_vision::windows::cursor_position().is_some_and(|(x, y)| {
+                buttons.iter().any(|r| x >= r.x && x < r.x + r.width as i32 && y >= r.y && y < r.y + r.height as i32)
+            });
 
     if st.accepting_clicks == over {
         return;
@@ -647,7 +671,18 @@ pub fn sync(_app: &AppHandle, _state: &mut OverlayState, target: OverlayTarget, 
 }
 
 #[cfg(not(windows))]
-pub fn sync_click_through(_app: &AppHandle, _state: &mut OverlayState, _buttons: &[mayhem_core::geometry::PixelRect]) {}
+pub fn sync_click_through(
+    _app: &AppHandle,
+    _state: &mut OverlayState,
+    _buttons: &[mayhem_core::geometry::PixelRect],
+    _whole_window: bool,
+) {
+}
+
+#[cfg(not(windows))]
+pub fn move_keys_held(_app: &AppHandle) -> bool {
+    false
+}
 
 #[cfg(all(test, windows))]
 mod tests {

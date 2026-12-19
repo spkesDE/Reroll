@@ -100,45 +100,46 @@ const tags = computed(
         .flatMap((card) => card.tags),
     ),
 );
+/** The engine's recommendation for this match (engine/item_build.rs), when it is this champion's. */
+const live = computed(() =>
+  inContext.value && s.value?.itemBuild?.championId === champion.value
+    ? s.value.itemBuild
+    : null,
+);
+const liveIcons = useItemIcons(live);
 function categoryFit(key: string) {
-  const reasons: string[] = [];
-  if (tags.value.has("kResilience") && ["tank", "bruiser"].includes(key))
-    reasons.push("Resilience");
-  if (tags.value.has("kUtility") && ["utility", "tank"].includes(key))
-    reasons.push("Utility");
-  if (
-    tags.value.has("kDamage") &&
-    ["ad", "ap", "crit", "lethality", "on_hit", "hybrid"].includes(key)
-  )
-    reasons.push("Damage");
-  return reasons.join(" · ");
+  return (live.value?.options.find((o) => o.key === key)?.fit ?? []).join(
+    " · ",
+  );
 }
+/** The engine's order when it has one: already-started paths and confirmed-augment fit first. */
 const displayBuilds = computed(() => {
   const rows = build.value?.archetypes ?? [];
-  return inContext.value
-    ? [...rows].sort(
-        (a, b) =>
-          categoryFit(b.key).split(" · ").filter(Boolean).length -
-          categoryFit(a.key).split(" · ").filter(Boolean).length,
-      )
-    : rows;
+  const order = live.value?.options.map((o) => o.key) ?? [];
+  const at = (key: string) =>
+    order.includes(key) ? order.indexOf(key) : order.length;
+  return order.length ? [...rows].sort((a, b) => at(a.key) - at(b.key)) : rows;
 });
 function defenseFit(id: number) {
-  if (!inContext.value) return "";
-  const damage = s.value?.anvil.enemyDamage;
-  const c = build.value?.categories[String(id)] ?? [];
-  if (!damage) return "";
-  if (damage.physical > damage.magic + 0.15 && c.includes("Armor"))
-    return "Armor option";
-  if (damage.magic > damage.physical + 0.15 && c.includes("SpellBlock"))
-    return "Magic resist option";
-  if (damage.trueDamage > 0.25 && c.includes("Health")) return "Health option";
-  return "";
+  const note = live.value?.options
+    .flatMap((o) => [...o.boots, ...o.situational])
+    .find((i) => i.id === id && i.note)?.note;
+  return note ? `${note} option` : "";
 }
 function situational(a: NonNullable<BuildView>["archetypes"][number]) {
   return [...a.boots, ...a.situational]
     .sort((a, b) => Number(!!defenseFit(b.id)) - Number(!!defenseFit(a.id)))
     .slice(0, 12);
+}
+async function toggleAugment(id: number) {
+  const ids = s.value?.augments.selectedIds ?? [];
+  try {
+    await invoke("set_selected_augments", {
+      ids: ids.includes(id) ? ids.filter((v) => v !== id) : [...ids, id],
+    });
+  } catch (e) {
+    error.value = String(e);
+  }
 }
 </script>
 <template>
@@ -218,6 +219,45 @@ function situational(a: NonNullable<BuildView>["archetypes"][number]) {
       {{ Math.round(s.anvil.enemyDamage.trueDamage * 100) }}% true damage.
       Compare defensive options accordingly.
     </p>
+  </SectionCard>
+  <SectionCard
+    v-if="live"
+    title="Recommended next items"
+    subtitle="Your inventory against this champion's Mayhem build paths. Shown over the game while you are dead."
+  >
+    <div class="ov-embedded">
+      <ItemBuildPanel
+        :build="live"
+        :icons="liveIcons"
+        :game-time="s?.game?.gameTime ?? 0"
+      />
+    </div>
+  </SectionCard>
+  <SectionCard
+    v-if="s?.game?.isMayhem"
+    title="Augment notebook"
+    subtitle="Confirm your choices from recognized cards. Shared categories appear on later offers."
+  >
+    <div v-if="s.augments.seenCards.length" class="offer-list">
+      <label
+        v-for="card in s.augments.seenCards"
+        :key="card.id"
+        class="setting-row"
+      >
+        <span>
+          <strong>{{ card.name }}</strong>
+          <small>
+            {{ card.tags.map((tag) => tag.replace(/^k/, "")).join(" · ") }}
+          </small>
+        </span>
+        <input
+          type="checkbox"
+          :checked="s.augments.selectedIds.includes(card.id)"
+          @change="toggleAugment(card.id)"
+        />
+      </label>
+    </div>
+    <p v-else class="empty">Read an augment offer to begin.</p>
   </SectionCard>
   <div v-if="build" class="build-grid">
     <SectionCard

@@ -10,6 +10,21 @@ interface EngineContext {
   error: Ref<string>;
   save: (patch: Partial<AppConfig>) => Promise<void>;
 }
+/**
+ * Invoke once the backend can answer. The windows load before the backend's setup has registered
+ * its state, so a command sent in the first moments fails with "state not managed". Those, and only
+ * those, are retried for a few seconds; any other error is a real one.
+ */
+async function invokeAtStart<T>(command: string): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await invoke<T>(command);
+    } catch (e) {
+      if (attempt >= 40 || !String(e).includes("state not managed")) throw e;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+  }
+}
 export function provideEngine(overlay: boolean) {
   const snapshot = shallowRef<Snapshot | null>(null);
   const config = ref<AppConfig | null>(null);
@@ -24,7 +39,7 @@ export function provideEngine(overlay: boolean) {
   });
   const fetchSnapshot = async () => {
     try {
-      const initial = await invoke<Snapshot>("get_snapshot");
+      const initial = await invokeAtStart<Snapshot>("get_snapshot");
       if (!disposed && !received) snapshot.value = initial;
     } catch (e) {
       error.value = String(e);
@@ -32,7 +47,7 @@ export function provideEngine(overlay: boolean) {
   };
   void fetchSnapshot();
   if (!overlay)
-    void invoke<AppConfig>("get_config")
+    void invokeAtStart<AppConfig>("get_config")
       .then((value) => {
         if (!disposed) config.value = value;
       })

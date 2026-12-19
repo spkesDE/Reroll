@@ -17,6 +17,8 @@ pub struct ChampionSummary {
     pub name: String,
     /// Locale-independent internal key, e.g. `Yasuo`, `LeeSin`, `MonkeyKing` (Wukong).
     pub alias: String,
+    /// The square icon, as an LCU game-data path: `/lol-game-data/assets/v1/champion-icons/222.png`.
+    pub square_portrait_path: String,
 }
 
 /// Lowercased and stripped of anything that is not a letter or a digit, so `Lee Sin`, `LeeSin` and
@@ -52,7 +54,7 @@ mod tests {
     use super::*;
 
     fn champ(id: i64, name: &str, alias: &str) -> ChampionSummary {
-        ChampionSummary { id, name: name.into(), alias: alias.into() }
+        ChampionSummary { id, name: name.into(), alias: alias.into(), square_portrait_path: String::new() }
     }
 
     #[test]

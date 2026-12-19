@@ -7,6 +7,7 @@
 export {}
 declare global {
   const EffectScope: typeof import('vue').EffectScope
+  const buildItemIds: typeof import('./src/composables/useItemIcons').buildItemIds
   const computed: typeof import('vue').computed
   const createApp: typeof import('vue').createApp
   const customRef: typeof import('vue').customRef
@@ -61,6 +62,7 @@ declare global {
   const useCssVars: typeof import('vue').useCssVars
   const useEngine: typeof import('./src/composables/useEngine').useEngine
   const useId: typeof import('vue').useId
+  const useItemIcons: typeof import('./src/composables/useItemIcons').useItemIcons
   const useLink: typeof import('vue-router').useLink
   const useModel: typeof import('vue').useModel
   const useRoute: typeof import('vue-router').useRoute

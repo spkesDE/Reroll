@@ -186,6 +186,12 @@ export interface Snapshot {
   /** How the overlay draws, from the companion window's checkboxes. */
   options: {
     simpleMode: boolean;
+    /** The item build panel shows icons only. */
+    itemBuildCompact: boolean;
+    /** The dragged place of the item build panel, `[x, y]` as fractions of the game window. */
+    itemBuildPosition: [number, number] | null;
+    /** Alt + Caps Lock is held over the game: the item build panel can be dragged. */
+    itemBuildMoving: boolean;
     overlayOpacity: number;
     overlayScale: number;
     overlayOffsetY: number;
@@ -242,6 +248,10 @@ export interface Snapshot {
    *  before the game starts, so nothing in game waits on the network. */
   champion: {
     championId: number | null;
+    /** Chosen by hand over detection, until the game ends. */
+    overrideId: number | null;
+    /** What detection says (client lock-in, else the game), whatever the override. */
+    detectedId: number | null;
     ready: boolean;
     loading: boolean;
     poolsLoaded: number;
@@ -317,6 +327,8 @@ export interface Snapshot {
   };
   /** The stat anvil offer on screen, ranked for the champion. */
   anvil: AnvilView;
+  /** Item build choices for this Mayhem game, against the local player's inventory. */
+  itemBuild: ItemBuildView | null;
   diagnostics: {
     /** Parts of the backend that have stopped running. Empty in a healthy app; nothing restarts
      *  them, so the app needs restarting. */
@@ -342,6 +354,8 @@ export interface AnvilView {
   /** Why no labels are drawn, when they are not. */
   status: string | null;
   shardsLoaded: number;
+  /** Where the shard list came from: "service" or "CommunityDragon". */
+  shardsSource: string | null;
   rankingsSavedAt: number | null;
   error: string | null;
   /** How the enemy team deals its damage, as fractions summing to 1. Null until it is known. */
@@ -380,6 +394,14 @@ export interface AppConfig {
   overlayEnabled: boolean;
   /** Every block and panel shows its tier badge and nothing else. */
   simpleMode: boolean;
+  /** Show the item build panel over the game while the player can shop (dead or opening seconds). */
+  itemBuildOverlay: boolean;
+  /** Keep the item build panel up the whole match, not only while shopping. */
+  itemBuildAlways: boolean;
+  /** The item build panel shows icons only. */
+  itemBuildCompact: boolean;
+  /** Where the item build panel was dragged, `[x, y]` as fractions of the game window. */
+  itemBuildPosition: [number, number] | null;
   /** Accept the ready check one second after a game is found. */
   autoAccept: boolean;
   /** Closing the companion window hides it to the tray instead of quitting. */
@@ -509,4 +531,45 @@ export interface OpggGuide {
     sampleCount: number | null;
   }[];
   items: Record<string, string>;
+}
+
+/** One item in a build choice. Mirrors `engine/item_build.rs`. */
+export interface BuildItem {
+  id: number;
+  /** Null when the item is not in the patch catalogue; shown by ID. */
+  name: string | null;
+  /** In the local player's inventory. */
+  owned: boolean;
+  /** Why a situational item is pointed out against the enemy damage. */
+  note: string | null;
+}
+
+/** One archetype offered as a choice. Pick rate and games are published values, never win rates. */
+export interface BuildOption {
+  key: string;
+  label: string;
+  pickRate: number;
+  sampleCount: number;
+  /** Confirmed augment categories this archetype fits. */
+  fit: string[];
+  starters: BuildItem[];
+  boots: BuildItem[];
+  /** Core items in purchase order. */
+  core: BuildItem[];
+  /** The first core item not yet owned. */
+  next: number | null;
+  ownedCore: number;
+  situational: BuildItem[];
+}
+
+export interface ItemBuildView {
+  championId: number;
+  source: string;
+  patch: string;
+  stale: boolean;
+  /** The player is in a shopping window and the setting is on. */
+  showInOverlay: boolean;
+  isDead: boolean;
+  respawnTimer: number;
+  options: BuildOption[];
 }

@@ -6,6 +6,12 @@ import { invoke } from "@tauri-apps/api/core";
 import App from "./App.vue";
 import "./styles.css";
 
+// `pnpm dev` in a plain browser: canned snapshots instead of the Tauri backend (src/demo). Left out
+// of release builds, where `import.meta.env.DEV` is false and the import is dropped.
+if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
+  const { installDemo } = await import("./demo/install");
+  installDemo();
+}
 const label = getCurrentWindow().label;
 document.documentElement.dataset.window = label;
 const router = createRouter({ routes, history: createMemoryHistory() });

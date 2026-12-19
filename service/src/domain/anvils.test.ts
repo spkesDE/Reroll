@@ -16,6 +16,8 @@ const fixture = (name: string) =>
 const MAP = fixture("map12.anvils.16.19.json");
 /** The bin the shards moved to on 16.22, published by CommunityDragon under its path hash. */
 const BIN_16_22 = fixture("507cdd64276919f5.anvils.16.22.json");
+/** The same bin from 16.23 on, under the name CommunityDragon gave it. */
+const BIN_16_24 = fixture("statanvils.anvils.16.24.json");
 const EN = fixture("stringtable.en_us.16.19.json");
 const FR = fixture("stringtable.fr_fr.16.19.json");
 const BASE = "https://raw.communitydragon.org";
@@ -149,6 +151,13 @@ describe("the bins the shards live in", () => {
 
   it("is empty when no bin has a shard", () => {
     expect(shardsFromBins([{}, { "{0001}": { __type: "MapContainer" } }])).toEqual([]);
+  });
+
+  it("reads the named statanvils bin of 16.23 on", () => {
+    const raw = shardsFromBins([{ "{0001}": { __type: "MapContainer" } }, parsed(BIN_16_24)]);
+    expect(raw).toHaveLength(34);
+    // The same shards, in the same tiers, as when the bin went by its hash.
+    expect(ids(raw)).toEqual(ids(shardsFromMap(parsed(BIN_16_22))));
   });
 
   it("joins them on the worker thread too", async () => {

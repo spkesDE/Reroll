@@ -34,6 +34,9 @@ pub struct SettingsPatch {
     league_dir: Option<String>,
     overlay_enabled: Option<bool>,
     simple_mode: Option<bool>,
+    item_build_overlay: Option<bool>,
+    item_build_always: Option<bool>,
+    item_build_compact: Option<bool>,
     manage_item_sets: Option<bool>,
     auto_accept: Option<bool>,
     keep_in_tray: Option<bool>,
@@ -61,6 +64,15 @@ pub fn save_settings(app: AppHandle, engine: Shared<'_>, settings: SettingsPatch
         }
         if let Some(on) = settings.simple_mode {
             cfg.simple_mode = on;
+        }
+        if let Some(on) = settings.item_build_overlay {
+            cfg.item_build_overlay = on;
+        }
+        if let Some(on) = settings.item_build_always {
+            cfg.item_build_always = on;
+        }
+        if let Some(on) = settings.item_build_compact {
+            cfg.item_build_compact = on;
         }
         if let Some(on) = settings.manage_item_sets {
             cfg.manage_item_sets = false;
@@ -117,6 +129,77 @@ pub fn update_statistics(engine: Shared<'_>) {
 
 /// The player may confirm which of the recognized offers they actually chose. Seeing a card does
 /// not imply selection, and no action is sent to League.
+/// One champion for the override picker.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ChampionName {
+    pub id: i64,
+    pub name: String,
+}
+
+/// Every champion of the patch's static data, by name, each name once (the catalogue also lists
+/// variants under other IDs with the same name; the lowest ID is the champion itself). Local data
+/// only: CommunityDragon's `champion-summary.json`, already loaded with the patch.
+pub fn champion_list(names: &std::collections::HashMap<i64, String>) -> Vec<ChampionName> {
+    let mut by_name: std::collections::BTreeMap<String, i64> = Default::default();
+    for (&id, name) in names {
+        if id <= 0 || name.trim().is_empty() {
+            continue;
+        }
+        let entry = by_name.entry(name.clone()).or_insert(id);
+        *entry = (*entry).min(id);
+    }
+    let mut list: Vec<ChampionName> = by_name.into_iter().map(|(name, id)| ChampionName { id, name }).collect();
+    list.sort_by_key(|c| c.name.to_lowercase());
+    list
+}
+
+#[tauri::command]
+pub fn get_champions(engine: Shared<'_>) -> Vec<ChampionName> {
+    engine.lock().static_data.as_ref().map(|d| champion_list(&d.champion_names)).unwrap_or_default()
+}
+
+/// Use this champion instead of the detected one, for when detection is wrong. `None` hands the
+/// choice back to detection. Kept until the game ends; never persisted.
+#[tauri::command]
+pub fn set_champion_override(engine: Shared<'_>, champion_id: Option<i64>) -> Result<(), String> {
+    let mut st = engine.lock();
+    if let Some(id) = champion_id {
+        let known = st.static_data.as_ref().is_some_and(|d| d.champion_names.contains_key(&id));
+        if !known {
+            return Err(format!("Unknown champion {id}"));
+        }
+    }
+    if st.champion_override != champion_id {
+        st.champion_override = champion_id;
+        st.log_event(match champion_id {
+            Some(id) => format!("champion override: {id}"),
+            None => "champion override cleared".into(),
+        });
+    }
+    Ok(())
+}
+
+/// Where the player dropped the item build panel, `[x, y]` as fractions of the game window, or
+/// `None` for its default place.
+#[tauri::command]
+pub fn set_item_build_position(engine: Shared<'_>, position: Option<[f32; 2]>) -> Result<(), String> {
+    let position = match position {
+        Some([x, y]) if x.is_finite() && y.is_finite() => Some([x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)]),
+        Some(_) => return Err("Invalid position".into()),
+        None => None,
+    };
+    {
+        let mut st = engine.lock();
+        if st.settings.item_build_position == position {
+            return Ok(());
+        }
+        st.settings.item_build_position = position;
+        st.settings_dirty = true;
+    }
+    engine.save_settings_if_dirty();
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_selected_augments(engine: Shared<'_>, mut ids: Vec<i64>) -> Result<(), String> {
     let mut st = engine.lock();
@@ -216,4 +299,22 @@ pub fn get_install_mode(mode: State<'_, Mode>) -> InstallMode {
 #[tauri::command]
 pub fn open_releases_page() -> Result<(), String> {
     crate::portable::open_releases_page()
+}
+
+#[cfg(test)]
+mod champion_list_tests {
+    use super::*;
+
+    #[test]
+    fn each_name_once_with_its_lowest_id_sorted_by_name() {
+        let names = [(222, "Jinx"), (60222, "Jinx"), (1, "Annie"), (-1, "None"), (266, "Aatrox"), (7, " ")]
+            .into_iter()
+            .map(|(id, n)| (id, n.to_owned()))
+            .collect();
+        let list = champion_list(&names);
+        assert_eq!(
+            list.iter().map(|c| (c.id, c.name.as_str())).collect::<Vec<_>>(),
+            [(266, "Aatrox"), (1, "Annie"), (222, "Jinx")]
+        );
+    }
 }

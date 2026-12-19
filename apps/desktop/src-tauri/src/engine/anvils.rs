@@ -34,6 +34,9 @@ pub struct AnvilData {
     pub locale: Option<String>,
     pub patch: String,
     pub catalogue: Arc<Vec<ShardInfo>>,
+    /// Where the catalogue came from: the caching service, or CommunityDragon read directly when
+    /// the service had none.
+    pub catalogue_source: Option<&'static str>,
     pub matcher: Option<Arc<ShardMatcher>>,
     /// Written by the dataset (`dataset.rs`), which holds them whole.
     pub rankings: Option<AnvilRankings>,
@@ -92,6 +95,26 @@ fn service_locale(static_locale: &str) -> String {
     }
 }
 
+/// A catalogue read from CommunityDragon, in the service's shape: it is the same reading.
+fn from_cdragon(c: static_data::anvils::AnvilCatalogue) -> AnvilCatalogue {
+    AnvilCatalogue {
+        patch: c.patch,
+        locale: c.locale,
+        shards: c
+            .shards
+            .into_iter()
+            .map(|s| aramkit_client::AnvilShard {
+                id: s.id,
+                tier: s.tier,
+                kind: s.kind,
+                name: s.name,
+                values: s.values,
+                icon_url: s.icon_url,
+            })
+            .collect(),
+    }
+}
+
 /// The service's shards as the vision crate wants them. A tier the app does not know is skipped,
 /// so a future service change degrades one shard rather than the whole list.
 pub fn shards_from(catalogue: &AnvilCatalogue) -> Vec<ShardInfo> {
@@ -135,7 +158,7 @@ async fn run(engine: Arc<Engine>) {
     loop {
         tokio::time::sleep(TICK).await;
 
-        let (wanted_locale, have_locale, matcher_cfg, enemies, have_enemies) = {
+        let (wanted_locale, have_locale, matcher_cfg, enemies, have_enemies, static_patch, in_game) = {
             let st = engine.lock();
             (
                 st.static_data.as_ref().map(|d| service_locale(&d.locale)),
@@ -143,6 +166,8 @@ async fn run(engine: Arc<Engine>) {
                 st.tuning.matcher,
                 enemy_champions(&st),
                 st.anvils.enemy_damage.as_ref().map(|d| d.champions.clone()),
+                st.static_data.as_ref().map(|d| d.patch.clone()),
+                st.game.is_some(),
             )
         };
 
@@ -157,16 +182,42 @@ async fn run(engine: Arc<Engine>) {
                 !crate::providers::busy(&st) && st.settings.stats_provider.allows_mayhem()
             } {
                 catalogue_at = Some(Instant::now());
-                match client.anvils(&locale).await {
-                    Ok(fetched) => {
+                // The service first; when it has no catalogue, the same reading straight from
+                // CommunityDragon for the game's patch. During a game only a cached one: the string
+                // table it needs is a large download.
+                let fetched = match client.anvils(&locale).await {
+                    Ok(fetched) => Ok((fetched, "service")),
+                    Err(service_error) => match static_patch.as_deref() {
+                        Some(patch) => {
+                            let cd = static_data::CDragon::new(engine.cache_dir.clone());
+                            let cd = if in_game { cd.cache_only() } else { cd };
+                            match cd.anvil_catalogue(patch, &locale).await {
+                                Ok(c) => {
+                                    log::info!(
+                                        "anvil shards from CommunityDragon, the service failed: {service_error}"
+                                    );
+                                    Ok((
+                                        aramkit_client::Fetched { value: from_cdragon(c), freshness: Freshness::Live },
+                                        "CommunityDragon",
+                                    ))
+                                }
+                                Err(e) => Err(format!("{service_error}; CommunityDragon: {e}")),
+                            }
+                        }
+                        None => Err(service_error.to_string()),
+                    },
+                };
+                match fetched {
+                    Ok((fetched, source)) => {
                         let shards = shards_from(&fetched.value);
                         let matcher = ShardMatcher::new(matcher_cfg, &shards);
                         let mut st = engine.lock();
                         st.log_event(format!(
-                            "anvil shards ready: {} in {locale} for {}",
+                            "anvil shards ready: {} in {locale} for {}, from {source}",
                             shards.len(),
                             fetched.value.patch
                         ));
+                        st.anvils.catalogue_source = Some(source);
                         st.anvils.locale = Some(locale);
                         st.anvils.patch = fetched.value.patch;
                         st.anvils.catalogue = Arc::new(shards);

@@ -23,6 +23,7 @@ pub mod champselect;
 pub mod client;
 pub mod dataset;
 pub mod game;
+pub mod item_build;
 pub mod itemsets;
 pub mod rankings;
 pub mod snapshot;
@@ -134,9 +135,17 @@ pub struct EngineState {
     pub next_session_id: u64,
     pub observed_match_id: Option<String>,
     pub selected_augment_ids: Vec<i64>,
+    /// A champion chosen by hand over the detected one, until the game ends.
+    pub champion_override: Option<i64>,
+    /// Alt + Caps Lock is held over the game: the item build panel is shown and can be dragged.
+    /// Set by the overlay placement loop.
+    pub item_build_moving: bool,
     pub static_data: Option<Arc<StaticData>>,
     pub static_loading: bool,
     pub static_error: Option<String>,
+    /// The CommunityDragon locale a cache-only load during a game found nothing for. Not tried
+    /// again in that game; the next load outside a game may download it.
+    pub static_cache_miss: Option<String>,
     pub matcher: Option<Arc<AugmentMatcher>>,
     pub vision: VisionView,
     /// Augment statistics for the offer on screen, from our caching service.
@@ -152,6 +161,8 @@ pub struct EngineState {
     pub opgg_update_requested: bool,
     pub item_names: std::collections::HashMap<i64, String>,
     pub item_categories: std::collections::HashMap<i64, Vec<String>>,
+    /// Patch-pinned CommunityDragon icon URLs by item ID, for the idle-time icon cache.
+    pub item_icon_urls: std::collections::HashMap<i64, String>,
     /// Stat anvil shards and the hand-authored rankings.
     pub anvils: anvils::AnvilData,
     /// Every champion's statistics, downloaded at once and kept on disk.
@@ -227,6 +238,57 @@ impl EngineState {
         }
     }
 
+    /// The item build choices for the champion in this Mayhem game, against the local player's own
+    /// inventory. `None` outside a Mayhem game, when Mayhem data is not allowed, or before the
+    /// champion's build has been read from the dataset.
+    pub fn item_build_view(&self) -> Option<item_build::ItemBuildView> {
+        let game = self.game.as_ref().filter(|g| g.is_mayhem)?;
+        if !crate::providers::mayhem_data_allowed(self) {
+            return None;
+        }
+        let champion_id = champion::wanted_champion(self)?;
+        let build = self.champion.build_for(champion_id)?;
+        if build.archetypes.is_empty() {
+            return None;
+        }
+        let me = game.data.me();
+        let owned: Vec<i64> = me.map(|p| p.items.iter().map(|i| i.item_id).collect()).unwrap_or_default();
+        let tags: std::collections::HashSet<String> = self
+            .selected_augment_ids
+            .iter()
+            .filter_map(|id| {
+                self.static_data
+                    .as_ref()?
+                    .kiwi
+                    .iter()
+                    .chain(&self.static_data.as_ref()?.kiwi_jade)
+                    .find(|a| a.id == *id)
+            })
+            .flat_map(|a| a.tags.iter().cloned())
+            .collect();
+        let options = item_build::recommend(&item_build::Inputs {
+            archetypes: &build.archetypes,
+            owned: &owned,
+            augment_tags: &tags,
+            enemy_damage: self.anvils.enemy_damage.as_ref().map(|d| d.split),
+            names: &self.item_names,
+            categories: &self.item_categories,
+        });
+        let is_dead = me.is_some_and(|p| p.is_dead);
+        let shopping = is_dead || game.last_game_time < item_build::OPENING_SHOP_SECONDS;
+        Some(item_build::ItemBuildView {
+            champion_id,
+            source: "ARAMKit · Mayhem".into(),
+            patch: build.patch.clone(),
+            stale: self.static_data.as_ref().is_some_and(|d| d.patch != build.patch),
+            show_in_overlay: self.settings.item_build_overlay
+                && (shopping || self.settings.item_build_always || self.item_build_moving),
+            is_dead,
+            respawn_timer: me.map_or(0.0, |p| p.respawn_timer),
+            options,
+        })
+    }
+
     /// Has the overlay anything to draw on its host? In game the window is shown only when it has.
     ///
     /// Any visible window over a borderless game, even a fully transparent one, makes Windows compose
@@ -235,12 +297,17 @@ impl EngineState {
     /// while it is empty, the overlay costs the game its own path only while augment cards or an
     /// anvil are up.
     ///
-    /// Mirrors what `Overlay.tsx` draws for the game: the cards being read, an offer's panels, or the anvil labels. The champ-select blocks are always there while the client hosts.
+    /// Mirrors what `overlay.vue` draws for the game: the cards being read, an offer's panels, the
+    /// anvil labels, or the item build panel while the player is in a shopping window (dead, or the
+    /// opening seconds). The champ-select blocks are always there while the client hosts.
     pub fn overlay_has_content(&self) -> bool {
         match self.overlay_target() {
             OverlayTarget::Game => {
                 let offer = self.game.as_ref().is_some_and(|g| g.is_mayhem && g.offers.current().is_some());
-                self.vision.cards_on_screen || self.vision.anvil.is_some() || offer
+                self.vision.cards_on_screen
+                    || self.vision.anvil.is_some()
+                    || offer
+                    || self.item_build_view().is_some_and(|b| b.show_in_overlay)
             }
             OverlayTarget::Client => self.champ_select.slots.iter().any(|slot| slot.stats.is_some()),
             OverlayTarget::None => false,
@@ -447,6 +514,8 @@ impl EngineState {
 
         let champion = ChampionPrepView {
             champion_id: self.champion.champion_id,
+            override_id: self.champion_override,
+            detected_id: champion::detected_champion(self),
             ready: self.champion.champion_id.is_some_and(|id| self.champion.is_ready(id)),
             loading: self.champion.loading,
             pools_loaded: self.champion.pools.len(),
@@ -497,6 +566,9 @@ impl EngineState {
             overlay_active: self.overlay_wanted(),
             options: OverlayOptions {
                 simple_mode: settings.simple_mode,
+                item_build_compact: settings.item_build_compact,
+                item_build_position: settings.item_build_position,
+                item_build_moving: self.item_build_moving,
                 overlay_opacity: settings.overlay_opacity,
                 overlay_scale: settings.overlay_scale,
                 overlay_offset_y: settings.overlay_offset_y,
@@ -511,6 +583,7 @@ impl EngineState {
             dataset,
             providers: crate::providers::status(self),
             anvil,
+            item_build: self.item_build_view(),
             diagnostics: DiagnosticsView {
                 faults: self.faults.clone(),
                 log_file: self.log_file.as_ref().map(|p| p.display().to_string()),
@@ -533,6 +606,7 @@ impl EngineState {
             enemy_damage: data.enemy_damage.as_ref().map(|d| d.split),
             resist_first,
             shards_loaded: data.catalogue.len(),
+            shards_source: data.catalogue_source,
             rankings_saved_at: data.rankings.as_ref().and_then(|r| r.saved_at),
             error: data.error(),
             ..Default::default()
