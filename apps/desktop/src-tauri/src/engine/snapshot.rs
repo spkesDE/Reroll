@@ -387,65 +387,48 @@ pub struct OfferStats {
     pub ranking: Vec<i64>,
 }
 
-/// Public-facing frequency reference. Win rates, derived grades and outcome rankings stay out of
-/// the webview, including its diagnostic data.
+/// Selection-frequency tier based exclusively on the champion's observed picks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum PopularityTier {
+    S,
+    A,
+    B,
+    C,
+    D,
+}
+
+/// Patch-specific popularity across all rarities. Unobserved catalogue entries have no rank.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AugmentPopularity {
+    pub rank: usize,
+    pub total: usize,
+    pub ranked: usize,
+    pub tier: PopularityTier,
+    pub sample_count: i64,
+    pub pick_share: f64,
+    pub low_sample: bool,
+}
+
+/// Public-facing frequency reference. Outcome rates and rankings remain in the backend.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AugmentReference {
     pub id: i64,
-    pub name: Option<String>,
-    pub block: Block,
-    pub pick_rate: Option<f64>,
-    pub sample_count: Option<i64>,
-    pub low_sample: bool,
-    pub source: String,
-    pub by_stage: Vec<StageFrequency>,
-    pub available_stages: Vec<i64>,
+    pub popularity: Option<AugmentPopularity>,
 }
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StageFrequency {
-    pub stage: u8,
-    pub level: u8,
-    pub pick_rate: f64,
-    pub sample_count: i64,
-    pub low_sample: bool,
-}
-impl From<&RankedAugment> for AugmentReference {
-    fn from(a: &RankedAugment) -> Self {
-        Self {
-            id: a.info.id,
-            name: a.info.name.clone(),
-            block: a.block,
-            pick_rate: a.info.pick_rate,
-            sample_count: (a.info.sample_count > 0).then_some(a.info.sample_count),
-            low_sample: a.info.low_sample,
-            source: a.info.source.clone(),
-            by_stage: a
-                .info
-                .by_stage
-                .iter()
-                .filter(|v| v.sample_count > 0 && (0.0..=1.0).contains(&v.pick_rate))
-                .map(|v| StageFrequency {
-                    stage: v.stage,
-                    level: v.level,
-                    pick_rate: v.pick_rate,
-                    sample_count: v.sample_count,
-                    low_sample: v.low_sample,
-                })
-                .collect(),
-            available_stages: a.info.available_stages.clone(),
-        }
-    }
-}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReferenceRows {
     pub augments: Vec<AugmentReference>,
 }
 impl ReferenceRows {
-    pub fn from_rows(rows: &[RankedAugment]) -> Self {
-        let mut augments: Vec<_> = rows.iter().map(AugmentReference::from).collect();
+    pub fn from_rows(rows: &[RankedAugment], champion: &super::champion::ChampionData) -> Self {
+        let mut augments: Vec<_> = rows
+            .iter()
+            .map(|row| AugmentReference { id: row.info.id, popularity: champion.popularity.get(&row.info.id).copied() })
+            .collect();
         augments.sort_by_key(|a| a.id);
         Self { augments }
     }
@@ -454,8 +437,6 @@ impl ReferenceRows {
 #[serde(rename_all = "camelCase")]
 pub struct StatsView {
     pub offer: Option<ReferenceRows>,
-    pub pool: Option<ReferenceRows>,
-    pub upgraded_pool: Option<ReferenceRows>,
     pub freshness: Option<aramkit_client::Freshness>,
     pub loading: bool,
     pub error: Option<String>,
@@ -521,13 +502,29 @@ mod frequency_tests {
             pool_rank: Some(1),
             pool_rank_of: Some(10),
         };
-        let value = serde_json::to_value(AugmentReference::from(&row)).unwrap();
-        assert_eq!(value["pickRate"], 0.12);
-        assert_eq!(value["sampleCount"], 500);
-        assert_eq!(value["byStage"][0]["pickRate"], 0.12);
+        let mut champion = super::super::champion::ChampionData::default();
+        champion.popularity.insert(
+            1,
+            AugmentPopularity {
+                rank: 1,
+                total: 244,
+                ranked: 147,
+                tier: PopularityTier::S,
+                sample_count: 500,
+                pick_share: 0.12,
+                low_sample: false,
+            },
+        );
+        let value = serde_json::to_value(ReferenceRows::from_rows(&[row], &champion)).unwrap();
+        let value = &value["augments"][0];
+        assert_eq!(value["popularity"]["pickShare"], 0.12);
+        assert_eq!(value["popularity"]["sampleCount"], 500);
+        assert_eq!(value["popularity"]["rank"], 1);
+        assert_eq!(value["popularity"]["total"], 244);
+        assert_eq!(value["popularity"]["ranked"], 147);
         assert!(value.get("winRate").is_none());
         assert!(value.get("deltaPp").is_none());
         assert!(value.get("grade").is_none());
-        assert!(value["byStage"][0].get("winRate").is_none());
+        assert!(value.get("byStage").is_none());
     }
 }

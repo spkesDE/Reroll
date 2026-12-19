@@ -371,14 +371,15 @@ impl EngineState {
         let allowed = crate::providers::mayhem_data_allowed(self)
             && self.dataset.manifest().is_some_and(|m| self.static_data.as_ref().is_some_and(|d| d.patch == m.patch));
         let stats = StatsView {
-            offer: self.stats.offer.as_ref().filter(|_| allowed).map(|r| ReferenceRows::from_rows(&r.augments)),
-            pool: self.stats.pool.as_ref().filter(|_| allowed).map(|r| ReferenceRows::from_rows(&r.augments)),
-            upgraded_pool: self
+            offer: self
                 .stats
-                .upgraded_pool
+                .offer
                 .as_ref()
-                .filter(|_| allowed)
-                .map(|r| ReferenceRows::from_rows(&r.augments)),
+                .filter(|_| {
+                    allowed
+                        && self.stats.key.as_ref().is_some_and(|key| self.champion.champion_id == Some(key.champion_id))
+                })
+                .map(|r| ReferenceRows::from_rows(&r.augments, &self.champion)),
             freshness: self.champion.freshness,
             loading: self.stats.loading,
             error: self.stats.error.clone(),

@@ -4,33 +4,8 @@ import type { CardAnchor, AugmentCard, AugmentReference } from "../types";
 const { snapshot: s } = useEngine();
 const statsById = computed(() => {
   const map = new Map<number, AugmentReference>();
-  for (const pool of [
-    s.value?.stats.pool,
-    s.value?.stats.upgradedPool,
-    s.value?.stats.offer,
-  ])
-    for (const row of pool?.augments ?? []) map.set(row.id, row);
+  for (const row of s.value?.stats.offer?.augments ?? []) map.set(row.id, row);
   return map;
-});
-const pickRanks = computed(() => {
-  const positions = new Map<number, { rank: number; size: number }>();
-  for (const pool of [s.value?.stats.pool, s.value?.stats.upgradedPool]) {
-    const rows = (pool?.augments ?? [])
-      .filter(
-        (a) =>
-          a.block === "champion" &&
-          a.pickRate !== null &&
-          (!a.availableStages.length ||
-            a.availableStages.includes(s.value?.augments.offer?.stage ?? 0)),
-      )
-      .sort((a, b) => (b.pickRate ?? 0) - (a.pickRate ?? 0));
-    let rank = 0;
-    rows.forEach((a, i) => {
-      if (i === 0 || rows[i - 1].pickRate !== a.pickRate) rank = i + 1;
-      positions.set(a.id, { rank, size: rows.length });
-    });
-  }
-  return positions;
 });
 const style = (a: CardAnchor) => {
   const width = a.cardWidth * 100;
@@ -172,8 +147,6 @@ watch(
               :card="card"
               :icon="card ? icons[String(card.id)] : undefined"
               :stats="card ? statsById.get(card.id) : undefined"
-              :rank="card ? pickRanks.get(card.id) : undefined"
-              :stage="s.augments.offer.stage"
               :simple="s.options.simpleMode"
               :category-fit="shared(card)"
             />

@@ -5,103 +5,74 @@ const props = defineProps<{
   card: AugmentCard | null;
   stats?: AugmentReference;
   icon?: string;
-  rank?: { rank: number; size: number };
-  stage: number;
   simple: boolean;
   categoryFit: string;
 }>();
+const popularity = computed(() => props.stats?.popularity);
 const frequency = (value: number | null | undefined) =>
-  value == null ? "—" : `${(value * 100).toFixed(1)}%`;
+  value == null ? "\u2014" : `${(value * 100).toFixed(1)}%`;
 const sample = (value: number | null | undefined) =>
   value == null
-    ? "—"
+    ? "\u2014"
     : new Intl.NumberFormat(undefined, {
         notation: "compact",
         maximumFractionDigits: 1,
       }).format(value);
 const source = computed(() =>
-  props.stats?.source === "stage"
-    ? "ARAMKit · current stage"
-    : props.stats?.source === "champion"
-      ? "ARAMKit · champion"
-      : props.stats?.source === "global"
-        ? "ARAMKit · all champions"
-        : props.card
-          ? rarity(props.card.rarity).label
-          : "Waiting for OCR",
-);
-const stages = computed(() =>
-  [1, 2, 3, 4].map((stage) => ({
-    stage,
-    info: props.stats?.byStage.find((row) => row.stage === stage),
-    level: [1, 7, 11, 15][stage - 1],
-  })),
+  popularity.value
+    ? "ARAMKit \u00b7 champion picks"
+    : props.card
+      ? props.stats
+        ? "No champion data"
+        : rarity(props.card.rarity).label
+      : "Waiting for OCR",
 );
 </script>
 <template>
   <div
     class="ov-detail-card"
-    :class="{ 'ov-detail-compact': simple }"
+    :data-pick-tier="popularity?.tier"
     :style="{ '--rarity': card ? rarity(card.rarity).color : '#718079' }"
   >
     <div class="ov-detail-header">
       <div class="ov-detail-icon">
         <img v-if="icon" :src="icon" alt="" />
-        <span v-else aria-hidden="true">✦</span>
+        <span v-else aria-hidden="true">&#x2726;</span>
       </div>
       <div class="ov-detail-title">
-        <strong>{{ card?.name ?? "Reading augment…" }}</strong>
+        <strong>{{ card?.name ?? "Reading augment\u2026" }}</strong>
         <small>
           {{ source }}
-          <span v-if="categoryFit">· {{ categoryFit }} fit</span>
+          <span v-if="categoryFit">&middot; {{ categoryFit }} fit</span>
         </small>
       </div>
-      <div
-        v-if="rank"
-        class="ov-detail-badge"
-        :class="{ 'ov-detail-top': rank.rank === 1 }"
-      >
-        <strong>#{{ rank.rank }}/{{ rank.size }}</strong>
-        <small>Pick rank</small>
+      <div v-if="popularity" class="ov-popularity">
+        <div class="ov-popularity-rank">
+          <strong>{{ popularity.rank }}/{{ popularity.total }}</strong>
+          <small v-if="popularity.ranked < popularity.total">
+            {{ popularity.ranked }} ranked
+          </small>
+          <small v-else>Pick rank</small>
+        </div>
+        <span class="ov-popularity-tier" aria-label="Pick tier">
+          {{ popularity.tier }}
+        </span>
       </div>
     </div>
-    <template v-if="!simple && card">
-      <div class="ov-detail-metrics">
-        <div>
-          <small>Pick rate</small>
-          <strong>{{ frequency(stats?.pickRate) }}</strong>
-        </div>
-        <div>
-          <small>Sample</small>
-          <strong>
-            {{ sample(stats?.sampleCount) }}
-            <span v-if="stats?.lowSample" class="ov-detail-warning">low</span>
-          </strong>
-        </div>
-        <div>
-          <small>Stage</small>
-          <strong>{{ stage }} / 4</strong>
-        </div>
+    <div v-if="!simple && card" class="ov-detail-metrics">
+      <div>
+        <small>Pick share</small>
+        <strong>{{ frequency(popularity?.pickShare) }}</strong>
       </div>
-      <div v-if="stats?.byStage.length" class="ov-stage-grid">
-        <div
-          v-for="entry in stages"
-          :key="entry.stage"
-          :class="{
-            'ov-stage-current': entry.stage === stage,
-            'ov-stage-low': entry.info?.lowSample,
-          }"
-        >
-          <small>
-            {{
-              entry.stage === 1
-                ? "Start"
-                : `Lv ${entry.info?.level ?? entry.level}`
-            }}
-          </small>
-          <strong>{{ frequency(entry.info?.pickRate) }}</strong>
-        </div>
+      <div>
+        <small>Picks</small>
+        <strong>
+          {{ sample(popularity?.sampleCount) }}
+          <span v-if="popularity?.lowSample" class="ov-detail-warning">
+            low
+          </span>
+        </strong>
       </div>
-    </template>
+    </div>
   </div>
 </template>

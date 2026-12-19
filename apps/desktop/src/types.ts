@@ -251,10 +251,6 @@ export interface Snapshot {
   };
   stats: {
     offer: { augments: AugmentReference[] } | null;
-    /** The ranked list for this offer's rarity. */
-    pool: { augments: AugmentReference[] } | null;
-    /** The list one rarity up, present only while a card on screen is a golden reroll. */
-    upgradedPool: { augments: AugmentReference[] } | null;
     /** `stale` means the service was unreachable and this is the stored copy. */
     freshness: "live" | "stale" | null;
     loading: boolean;
@@ -491,20 +487,15 @@ export interface MatchRecord {
 
 export interface AugmentReference {
   id: number;
-  name: string | null;
-  block: "champion" | "global" | "none";
-  pickRate: number | null;
-  sampleCount: number | null;
-  lowSample: boolean;
-  source: string;
-  byStage: {
-    stage: number;
-    level: number;
-    pickRate: number;
+  popularity: {
+    rank: number;
+    total: number;
+    ranked: number;
+    tier: "S" | "A" | "B" | "C" | "D";
     sampleCount: number;
+    pickShare: number;
     lowSample: boolean;
-  }[];
-  availableStages: number[];
+  } | null;
 }
 
 export interface OpggGuide {

@@ -24,7 +24,7 @@ const files = [
   ["apps/desktop/src-tauri/tauri.conf.json", /^(\s*"version":\s*")[^"]+(?=")/m],
   ["apps/desktop/package.json", /^(\s*"version":\s*")[^"]+(?=")/m],
   ["apps/desktop/src-tauri/Cargo.toml", /^(\[package\][^[]*?\nversion = ")[^"]+(?=")/],
-  ["Cargo.lock", /(\nname = "mayhem-desktop"\nversion = ")[^"]+(?=")/],
+  ["Cargo.lock", /(\r?\nname = "mayhem-desktop"\r?\nversion = ")[^"]+(?=")/],
 ];
 
 // Read and check them all before writing any, so a failure leaves nothing half bumped.
