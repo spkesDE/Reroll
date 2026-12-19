@@ -4,7 +4,7 @@
 //! Downloaded when the app starts, every 24 hours while *Update statistics automatically* is on, and
 //! when the user clicks *Update now*. An unchanged dataset costs one request answered with a 304. A
 //! failed update keeps the copy already on disk and the app carries on with it; only a first start
-//! with nothing on disk leaves the app waiting, and that is retried every minute.
+//! with nothing on disk leaves the app waiting, and that is retried every 15 minutes.
 //!
 //! Once a dataset is loaded, nothing about a champion touches the network: the locked champion's
 //! numbers are read from disk (`champion.rs`), and the champion table and the anvil rankings are
@@ -24,7 +24,7 @@ const TICK: Duration = Duration::from_secs(1);
 /// How often to look for a newer dataset while the automatic update is on.
 const UPDATE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// How soon to try again when there is nothing on disk at all, since nothing is shown until there is.
-const RETRY_WITHOUT_DATA: Duration = Duration::from_secs(60);
+const RETRY_WITHOUT_DATA: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Clone, Default)]
 pub struct DatasetState {
@@ -89,17 +89,33 @@ async fn run(engine: Arc<Engine>) {
     // Due at once: the app checks at every start.
     let mut next: Instant = Instant::now();
     loop {
-        let (requested, automatic, have_data) = {
+        let (requested, automatic, have_data, can_fetch) = {
             let st = engine.lock();
-            (st.dataset.update_requested, st.settings.auto_update_statistics, st.dataset.current.is_some())
+            (
+                st.dataset.update_requested,
+                st.settings.auto_update_statistics,
+                st.dataset.current.is_some(),
+                !crate::providers::busy(&st) && st.settings.stats_provider.allows_mayhem(),
+            )
         };
         let now = Instant::now();
         // Without anything on disk the retry runs whatever the setting says: the app shows nothing
         // until it has statistics, and the setting is about keeping them fresh.
-        if requested || (now >= next && (automatic || !have_data)) {
+        if can_fetch && (requested || (now >= next && (automatic || !have_data))) {
             let succeeded = update(&engine, &client, &root).await;
             let have_data = engine.lock().dataset.current.is_some();
-            next = now + if succeeded || have_data { UPDATE_EVERY } else { RETRY_WITHOUT_DATA };
+            let outdated = {
+                let st = engine.lock();
+                st.dataset.manifest().is_some_and(|m| st.static_data.as_ref().is_some_and(|d| d.patch != m.patch))
+            };
+            next = now
+                + if outdated {
+                    Duration::from_secs(60 * 60)
+                } else if succeeded || have_data {
+                    UPDATE_EVERY
+                } else {
+                    RETRY_WITHOUT_DATA
+                };
         }
         tokio::time::sleep(TICK).await;
     }

@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::config::Settings;
-use crate::engine::champselect::{self, ClickDecision};
 use crate::engine::snapshot::AppSnapshot;
 use crate::engine::Engine;
 use crate::portable::Mode;
@@ -35,13 +34,17 @@ pub struct SettingsPatch {
     league_dir: Option<String>,
     overlay_enabled: Option<bool>,
     simple_mode: Option<bool>,
-    show_augment_list: Option<bool>,
     manage_item_sets: Option<bool>,
     auto_accept: Option<bool>,
     keep_in_tray: Option<bool>,
     start_minimized: Option<bool>,
     check_updates_on_startup: Option<bool>,
     auto_update_statistics: Option<bool>,
+    overlay_opacity: Option<f32>,
+    overlay_scale: Option<f32>,
+    overlay_offset_y: Option<i32>,
+    overlay_offset_x: Option<i32>,
+    stats_provider: Option<crate::providers::ProviderSelection>,
 }
 
 #[tauri::command]
@@ -59,14 +62,13 @@ pub fn save_settings(app: AppHandle, engine: Shared<'_>, settings: SettingsPatch
         if let Some(on) = settings.simple_mode {
             cfg.simple_mode = on;
         }
-        if let Some(on) = settings.show_augment_list {
-            cfg.show_augment_list = on;
-        }
         if let Some(on) = settings.manage_item_sets {
-            cfg.manage_item_sets = on;
+            cfg.manage_item_sets = false;
+            let _ = on;
         }
         if let Some(on) = settings.auto_accept {
-            cfg.auto_accept = on;
+            cfg.auto_accept = false;
+            let _ = on;
         }
         if let Some(on) = settings.keep_in_tray {
             cfg.keep_in_tray = on;
@@ -79,6 +81,21 @@ pub fn save_settings(app: AppHandle, engine: Shared<'_>, settings: SettingsPatch
         }
         if let Some(on) = settings.auto_update_statistics {
             cfg.auto_update_statistics = on;
+        }
+        if let Some(value) = settings.overlay_opacity {
+            cfg.overlay_opacity = value.clamp(0.35, 1.0);
+        }
+        if let Some(value) = settings.overlay_scale {
+            cfg.overlay_scale = value.clamp(0.75, 1.25);
+        }
+        if let Some(value) = settings.overlay_offset_x {
+            cfg.overlay_offset_x = value.clamp(-8, 8);
+        }
+        if let Some(value) = settings.overlay_offset_y {
+            cfg.overlay_offset_y = value.clamp(-12, 0);
+        }
+        if let Some(provider) = settings.stats_provider {
+            cfg.stats_provider = provider;
         }
         let shell = (cfg.keep_in_tray, cfg.start_minimized);
         st.settings_dirty = true;
@@ -93,34 +110,26 @@ pub fn save_settings(app: AppHandle, engine: Shared<'_>, settings: SettingsPatch
 /// background; the snapshot follows it.
 #[tauri::command]
 pub fn update_statistics(engine: Shared<'_>) {
-    crate::engine::dataset::request_update(&mut engine.lock());
+    let mut st = engine.lock();
+    crate::engine::dataset::request_update(&mut st);
+    st.opgg_update_requested = true;
 }
 
-/// A click on a champ-select bench block: swaps to that champion, or arms the swap for later.
-///
-/// The champ-select overlay's only write, and it always starts with the user clicking the block
-/// for that champion. Before swaps open (D-094), a teammate's champion cannot be swapped to yet, so
-/// the click arms it and the champ-select loop sends the swap the moment they open. A second click
-/// on the same champion cancels it. A champion from the player's own pool is swapped to at once.
-///
-/// The champion is checked against the bench the LCU last reported rather than trusted from the
-/// frontend: a stale overlay must not be able to ask for a swap that is no longer on offer.
+/// The player may confirm which of the recognized offers they actually chose. Seeing a card does
+/// not imply selection, and no action is sent to League.
 #[tauri::command]
-pub async fn swap_to_champion(engine: Shared<'_>, champion_id: i64) -> Result<ClickDecision, String> {
-    let decision = {
-        let mut st = engine.lock();
-        let decision = st.champ_select.click(champion_id)?;
-        match decision {
-            ClickDecision::Armed => st.log_event(format!("champ select: armed a swap to champion {champion_id}")),
-            ClickDecision::Disarmed => st.log_event(format!("champ select: cancelled the swap to {champion_id}")),
-            ClickDecision::SwapNow => {}
-        }
-        decision
-    };
-    if decision == ClickDecision::SwapNow {
-        champselect::send_swap(engine.inner(), champion_id, "click").await?;
+pub fn set_selected_augments(engine: Shared<'_>, mut ids: Vec<i64>) -> Result<(), String> {
+    let mut st = engine.lock();
+    let game = st.game.as_ref().filter(|g| g.is_mayhem).ok_or("No active Mayhem game")?;
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.len() > usize::from(game.stages_unlocked(&st.tuning.augment_schedule))
+        || ids.iter().any(|id| !game.offers.seen_augments().contains(id))
+    {
+        return Err("Choose only recognized augments and unlocked stages".into());
     }
-    Ok(decision)
+    st.selected_augment_ids = ids;
+    Ok(())
 }
 
 /// The chat status the client reports now, for the companion window's radio buttons. `None` when

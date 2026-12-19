@@ -1,11 +1,13 @@
 {
-  "name": "aram-mayhem-tracker",
+  "name": "reroll",
   "private": true,
   "scripts": {
     "dev": "pnpm --filter desktop tauri dev",
     "build": "pnpm --filter desktop tauri build",
     "typecheck": "pnpm --filter desktop typecheck",
     "test:rust": "cargo test",
-    "bump": "node scripts/bump.mjs"
+    "bump": "node scripts/bump.mjs",
+    "lint": "pnpm --filter desktop lint",
+    "format:check": "pnpm --filter desktop format:check"
   }
 }

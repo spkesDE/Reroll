@@ -92,6 +92,7 @@ pub struct ClientState {
     pub credentials: Option<league_api::lockfile::Credentials>,
     /// The champion the local player has locked in during champ select, if any.
     pub locked_champion: Option<i64>,
+    pub match_id: Option<u64>,
     pub phase: Option<GameflowPhase>,
     pub queue: Option<QueueInfo>,
     pub locale: Option<String>,
@@ -131,6 +132,8 @@ pub struct EngineState {
     pub client: ClientState,
     pub game: Option<GameSession>,
     pub next_session_id: u64,
+    pub observed_match_id: Option<String>,
+    pub selected_augment_ids: Vec<i64>,
     pub static_data: Option<Arc<StaticData>>,
     pub static_loading: bool,
     pub static_error: Option<String>,
@@ -139,13 +142,16 @@ pub struct EngineState {
     /// Augment statistics for the offer on screen, from our caching service.
     pub stats: stats::StatsState,
     /// Item sets written to the League client.
-    pub item_sets: itemsets::ItemSetState,
     /// Everything about the locked champion, read from the dataset at lock-in so nothing in game
     /// waits on the network.
     pub champion: champion::ChampionData,
     /// Every champion's rank, tier and rates — one table, from the dataset, that champ select reads
     /// for every block on the screen.
     pub rankings: rankings::Rankings,
+    pub opgg_rankings: rankings::Rankings,
+    pub opgg_update_requested: bool,
+    pub item_names: std::collections::HashMap<i64, String>,
+    pub item_categories: std::collections::HashMap<i64, Vec<String>>,
     /// Stat anvil shards and the hand-authored rankings.
     pub anvils: anvils::AnvilData,
     /// Every champion's statistics, downloaded at once and kept on disk.
@@ -229,24 +235,22 @@ impl EngineState {
     /// while it is empty, the overlay costs the game its own path only while augment cards or an
     /// anvil are up.
     ///
-    /// Mirrors what `Overlay.tsx` draws for the game: the cards being read, an offer's panels and
-    /// list, or the anvil labels. The champ-select blocks are always there while the client hosts.
+    /// Mirrors what `Overlay.tsx` draws for the game: the cards being read, an offer's panels, or the anvil labels. The champ-select blocks are always there while the client hosts.
     pub fn overlay_has_content(&self) -> bool {
         match self.overlay_target() {
             OverlayTarget::Game => {
                 let offer = self.game.as_ref().is_some_and(|g| g.is_mayhem && g.offers.current().is_some());
                 self.vision.cards_on_screen || self.vision.anvil.is_some() || offer
             }
-            OverlayTarget::Client => true,
+            OverlayTarget::Client => self.champ_select.slots.iter().any(|slot| slot.stats.is_some()),
             OverlayTarget::None => false,
         }
     }
 
-    /// Is an ARAM champ select open? Wider than Mayhem on purpose: the screen this reads has the same
-    /// shape in plain ARAM (`queues::has_aram_champ_select`).
+    /// An ARAM: Mayhem champion select, using the existing ARAM geometry.
     pub fn in_aram_champ_select(&self) -> bool {
         matches!(self.client.phase, Some(GameflowPhase::ChampSelect))
-            && self.client.queue.as_ref().is_some_and(|q| queues::has_aram_champ_select(q.id, Some(&q.description)))
+            && self.client.queue.as_ref().is_some_and(|q| queues::is_mayhem_queue(q.id, Some(&q.description)))
     }
 
     pub fn set_static_data(&mut self, data: StaticData) {
@@ -272,8 +276,8 @@ impl EngineState {
         let found =
             self.static_data.as_ref().and_then(|d| d.kiwi.iter().chain(&d.kiwi_jade).find(|a| a.id == id).cloned());
         match found {
-            Some(a) => AugmentCard { id, name: a.name, rarity: a.rarity },
-            None => AugmentCard { id, name: format!("#{id}"), rarity: String::new() },
+            Some(a) => AugmentCard { id, name: a.name, rarity: a.rarity, tags: a.tags },
+            None => AugmentCard { id, name: format!("#{id}"), rarity: String::new(), tags: vec![] },
         }
     }
 
@@ -300,7 +304,7 @@ impl EngineState {
             error: self.client.error.clone(),
         };
 
-        let game = self.game.as_ref().map(|g| {
+        let game = self.game.as_ref().filter(|g| g.is_mayhem).map(|g| {
             let me = g.data.me();
             GameView {
                 game_time: g.last_game_time,
@@ -331,6 +335,7 @@ impl EngineState {
                     let card = layout.card(&client, card_count, i);
                     CardAnchor {
                         center_x: (card.x as f32 + card.width as f32 / 2.0) / w.max(1) as f32,
+                        card_top_y: card.y as f32 / h.max(1) as f32,
                         panel_bottom_y: layout.panel_bottom_y(&client) / h.max(1) as f32,
                         anvil_bottom_y: layout.anvil_label_bottom_y(&client) / h.max(1) as f32,
                         width: card.width as f32 * layout.panel_width / w.max(1) as f32,
@@ -347,7 +352,11 @@ impl EngineState {
                     stage: o.stage,
                     cards: o.slots.iter().map(|s| s.map(|id| self.card(id))).collect(),
                 });
+                let mut seen_cards: Vec<_> = g.offers.seen_augments().iter().map(|id| self.card(*id)).collect();
+                seen_cards.sort_by_key(|a| a.id);
                 AugmentsView {
+                    seen_cards,
+                    selected_ids: self.selected_augment_ids.clone(),
                     offer,
                     seen_augment_ids: g.offers.seen_augments().iter().copied().collect(),
                     stages_seen: g.offers.stages_seen(),
@@ -359,10 +368,17 @@ impl EngineState {
             _ => AugmentsView { ocr_blocker: self.ocr_blocker(), card_anchors, ..Default::default() },
         };
 
+        let allowed = crate::providers::mayhem_data_allowed(self)
+            && self.dataset.manifest().is_some_and(|m| self.static_data.as_ref().is_some_and(|d| d.patch == m.patch));
         let stats = StatsView {
-            offer: self.stats.offer.clone(),
-            pool: self.stats.pool.clone(),
-            upgraded_pool: self.stats.upgraded_pool.clone(),
+            offer: self.stats.offer.as_ref().filter(|_| allowed).map(|r| ReferenceRows::from_rows(&r.augments)),
+            pool: self.stats.pool.as_ref().filter(|_| allowed).map(|r| ReferenceRows::from_rows(&r.augments)),
+            upgraded_pool: self
+                .stats
+                .upgraded_pool
+                .as_ref()
+                .filter(|_| allowed)
+                .map(|r| ReferenceRows::from_rows(&r.augments)),
             freshness: self.champion.freshness,
             loading: self.stats.loading,
             error: self.stats.error.clone(),
@@ -370,6 +386,7 @@ impl EngineState {
         };
 
         let champ_select = {
+            let rankings = crate::providers::rankings_for(self, crate::providers::selected_mode(self));
             let cs = &self.champ_select;
             let slots = match cs.client_rect {
                 Some(parent) => cs
@@ -386,9 +403,9 @@ impl EngineState {
                             surface: s.surface,
                             index: s.index,
                             champion_id: s.champion_id,
-                            stats: s.stats.clone(),
+                            stats: rankings.and_then(|_| s.stats.clone()),
                             swappable: s.swappable,
-                            armed: s.swappable && cs.armed == Some(s.champion_id),
+                            armed: false,
                             x: n.x,
                             y: n.y,
                             width: n.width,
@@ -411,12 +428,19 @@ impl EngineState {
                 phase: cs.session.as_ref().map(|s| s.phase.clone()).unwrap_or_default(),
                 slots,
                 stale: cs.stale,
-                last_swap: cs.last_swap.clone(),
-                data_patch: self.rankings.patch.clone(),
-                data_date: self.rankings.data_date.clone(),
-                freshness: self.rankings.freshness,
-                rankings_error: self.rankings.error.clone(),
-                ranked_champions: self.rankings.by_id.len(),
+                last_swap: None,
+                data_patch: rankings.map(|r| r.patch.clone()).unwrap_or_default(),
+                source: rankings.and_then(|r| r.source.clone()),
+                data_date: rankings.map(|r| r.data_date.clone()).unwrap_or_default(),
+                freshness: rankings.and_then(|r| {
+                    if self.static_data.as_ref().is_some_and(|d| d.patch != r.patch) {
+                        Some(aramkit_client::Freshness::Stale)
+                    } else {
+                        r.freshness
+                    }
+                }),
+                rankings_error: rankings.and_then(|r| r.error.clone()),
+                ranked_champions: rankings.map_or(0, |r| r.by_id.len()),
             }
         };
 
@@ -455,7 +479,14 @@ impl EngineState {
             error: self.dataset.error.clone(),
         };
 
-        let anvil = self.anvil_view();
+        let mut anvil = self.anvil_view();
+        if !allowed || self.static_data.as_ref().is_some_and(|d| d.patch != self.anvils.patch) {
+            for card in anvil.cards.iter_mut().flatten() {
+                card.rank = None;
+                card.best = false;
+            }
+            anvil.rank_of = None;
+        }
         let mut vision = self.vision.clone();
         vision.recent_events = self.events.iter().rev().take(15).cloned().collect();
         AppSnapshot {
@@ -465,7 +496,10 @@ impl EngineState {
             overlay_active: self.overlay_wanted(),
             options: OverlayOptions {
                 simple_mode: settings.simple_mode,
-                show_augment_list: settings.show_augment_list,
+                overlay_opacity: settings.overlay_opacity,
+                overlay_scale: settings.overlay_scale,
+                overlay_offset_y: settings.overlay_offset_y,
+                overlay_offset_x: settings.overlay_offset_x,
             },
             champion,
             champ_select,
@@ -474,6 +508,7 @@ impl EngineState {
             vision,
             static_data,
             dataset,
+            providers: crate::providers::status(self),
             anvil,
             diagnostics: DiagnosticsView {
                 faults: self.faults.clone(),
@@ -755,12 +790,12 @@ mod tests {
         assert!(!st.overlay_has_content(), "and hidden again once they go");
 
         // Champ select keeps its blocks up for the whole screen, as before.
-        st.client.queue = Some(queue(450, "ARAM"));
+        st.client.queue = Some(queue(2400, "ARAM: Mayhem"));
         st.client.phase = Some(GameflowPhase::ChampSelect);
         st.champ_select.session =
             Some(league_api::lcu::ChampSelect { team: vec![Some(22)], phase: "BAN_PICK".into(), ..Default::default() });
         assert_eq!(st.overlay_target(), OverlayTarget::Client);
-        assert!(st.overlay_has_content());
+        assert!(!st.overlay_has_content(), "no ranking blocks to draw");
     }
 
     /// One overlay window, two possible hosts. Which one it is glued to is decided here, and getting
@@ -772,7 +807,7 @@ mod tests {
         assert_eq!(st.overlay_target(), OverlayTarget::None, "nothing is running");
 
         // ARAM champ select: the badges belong on the client window.
-        st.client.queue = Some(queue(450, "ARAM"));
+        st.client.queue = Some(queue(2400, "ARAM: Mayhem"));
         st.client.phase = Some(GameflowPhase::ChampSelect);
         st.champ_select.session = Some(league_api::lcu::ChampSelect {
             local_champion: Some(22),

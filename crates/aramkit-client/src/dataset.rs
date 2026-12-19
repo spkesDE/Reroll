@@ -17,12 +17,14 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::{AnvilRankings, AramkitClient, ChampionBundle, ChampionsResponse, ClientError};
 
 const MANIFEST: &str = "manifest.json";
+const DATABASE: &str = "statistics.sqlite3";
 const TABLE: &str = "champions.json";
 const ANVIL_RANKINGS: &str = "anvil-rankings.json";
 
@@ -63,10 +65,19 @@ impl StoredDataset {
     /// details). Read from disk: about 650 KB, a few milliseconds.
     pub fn champion(&self, champion_id: i64) -> Result<Option<ChampionBundle>, ClientError> {
         let path = self.dir.join(format!("champion-{champion_id}.json"));
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
+        let bytes = if self.dir.join(DATABASE).is_file() {
+            let db = Connection::open_with_flags(self.dir.join(DATABASE), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let value: Option<Vec<u8>> =
+                db.query_row("SELECT body FROM champions WHERE id = ?1", [champion_id], |r| r.get(0)).optional()?;
+            let Some(bytes) = value else { return Ok(None) };
+            bytes
+        } else {
+            // Legacy split JSON datasets remain readable until the next successful refresh.
+            match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(e.into()),
+            }
         };
         let mut bundle: ChampionBundle = decode(&path, &bytes)?;
         // Stored without its envelope: the patch is the dataset's, and the anvil rankings are held
@@ -178,10 +189,19 @@ pub fn store(root: &Path, json: &[u8], etag: Option<String>) -> Result<StoredDat
             url: "/v1/dataset".into(),
             message: format!("{key:?} is not a champion id"),
         })?;
+        if id <= 0 || key != &id.to_string() {
+            return Err(ClientError::Decode { url: "/v1/dataset".into(), message: "invalid champion id".into() });
+        }
         ids.push(id);
     }
 
-    let folder = folder_name(&incoming.patch, &incoming.data_date, etag.as_deref());
+    let base_folder = folder_name(&incoming.patch, &incoming.data_date, etag.as_deref());
+    let mut folder = base_folder.clone();
+    let mut suffix = 1u32;
+    while root.join(&folder).exists() {
+        folder = format!("{base_folder}-{suffix}");
+        suffix += 1;
+    }
     std::fs::create_dir_all(root)?;
     let staging = root.join(format!(".incoming-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&staging);
@@ -191,14 +211,28 @@ pub fn store(root: &Path, json: &[u8], etag: Option<String>) -> Result<StoredDat
     table.patch = incoming.patch.clone();
     table.data_date = incoming.data_date.clone();
     let written = (|| -> Result<(), ClientError> {
-        for (key, raw) in &incoming.champions {
-            std::fs::write(staging.join(format!("champion-{key}.json")), raw.get())?;
-        }
-        std::fs::write(staging.join(TABLE), serde_json::to_vec(&table).expect("the table serialises"))?;
-        std::fs::write(
-            staging.join(ANVIL_RANKINGS),
-            serde_json::to_vec(&incoming.anvil_rankings).expect("the rankings serialise"),
+        let mut db = Connection::open(staging.join(DATABASE))?;
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "CREATE TABLE champions(id INTEGER PRIMARY KEY, body BLOB NOT NULL);
+            CREATE TABLE metadata(key TEXT PRIMARY KEY, body BLOB NOT NULL); PRAGMA user_version=1;",
         )?;
+        {
+            let mut insert = tx.prepare("INSERT INTO champions(id, body) VALUES (?1, ?2)")?;
+            for id in &ids {
+                let raw = incoming.champions.get(&id.to_string()).expect("validated champion key");
+                insert.execute(params![id, raw.get().as_bytes()])?;
+            }
+        }
+        tx.execute(
+            "INSERT INTO metadata VALUES (?1, ?2)",
+            params![TABLE, serde_json::to_vec(&table).expect("serializable")],
+        )?;
+        tx.execute(
+            "INSERT INTO metadata VALUES (?1, ?2)",
+            params![ANVIL_RANKINGS, serde_json::to_vec(&incoming.anvil_rankings).expect("serializable")],
+        )?;
+        tx.commit()?;
         Ok(())
     })();
     if let Err(e) = written {
@@ -207,8 +241,6 @@ pub fn store(root: &Path, json: &[u8], etag: Option<String>) -> Result<StoredDat
     }
 
     let dir = root.join(&folder);
-    // The same version again (a manifest lost, say): the fresh copy replaces it.
-    let _ = std::fs::remove_dir_all(&dir);
     std::fs::rename(&staging, &dir)?;
 
     let manifest = Manifest {
@@ -240,10 +272,18 @@ pub fn open(root: &Path) -> Result<Option<StoredDataset>, ClientError> {
         return Ok(None);
     }
     let dir = root.join(&manifest.folder);
-    let read = |name: &str| match std::fs::read(dir.join(name)) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(ClientError::from(e)),
+    let read = |name: &str| -> Result<Option<Vec<u8>>, ClientError> {
+        if dir.join(DATABASE).is_file() {
+            let db = Connection::open_with_flags(dir.join(DATABASE), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            return Ok(db
+                .query_row("SELECT body FROM metadata WHERE key = ?1", [name], |row| row.get(0))
+                .optional()?);
+        }
+        match std::fs::read(dir.join(name)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(ClientError::from(e)),
+        }
     };
     let (Some(table), Some(rankings)) = (read(TABLE)?, read(ANVIL_RANKINGS)?) else { return Ok(None) };
     Ok(Some(StoredDataset {
@@ -319,6 +359,7 @@ mod tests {
         let stored = store(&root, dataset("2026-09-29").as_bytes(), Some("\"abc123def456\"".into())).unwrap();
         assert_eq!(stored.manifest.folder, "16-19-2026-09-29-abc123de");
         assert_eq!(stored.manifest.champions, 2);
+        assert!(stored.dir.join(DATABASE).is_file());
         assert_eq!(stored.table.pool_size, 3);
         assert_eq!(stored.table.patch, "16.19", "the table carries the dataset's patch");
 
@@ -424,6 +465,29 @@ mod tests {
         )
         .unwrap();
         assert!(open(&root).unwrap().is_none(), "a manifest whose folder is missing");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn legacy_split_json_dataset_still_opens() {
+        let root = root("legacy-split");
+        let folder = root.join("legacy");
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = Manifest {
+            layout: 1,
+            patch: "16.19".into(),
+            data_date: "2026-09-29".into(),
+            etag: None,
+            downloaded_at: 1,
+            folder: "legacy".into(),
+            champions: 1,
+        };
+        std::fs::write(root.join(MANIFEST), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        std::fs::write(folder.join(TABLE), br#"{"patch":"16.19","poolSize":1,"champions":[{"id":157,"rank":1}]}"#)
+            .unwrap();
+        std::fs::write(folder.join(ANVIL_RANKINGS), b"{}").unwrap();
+        std::fs::write(folder.join("champion-157.json"), br#"{"champion":{"id":157}}"#).unwrap();
+        let opened = open(&root).unwrap().unwrap();
+        assert_eq!(opened.champion(157).unwrap().unwrap().patch, "16.19");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

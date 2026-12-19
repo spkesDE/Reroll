@@ -31,6 +31,8 @@ pub enum ClientError {
     Status { status: u16, url: String, message: String },
     #[error("unexpected response from {url}: {message}")]
     Decode { url: String, message: String },
+    #[error("SQLite cache: {0}")]
+    Sqlite(#[from] rusqlite::Error),
     #[error("cache I/O: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -63,7 +65,7 @@ impl AramkitClient {
             // Short: this runs during a game, and a slow answer is worse than a stale one.
             .timeout(Duration::from_secs(6))
             .connect_timeout(Duration::from_secs(3))
-            .user_agent(concat!("aram-mayhem-tracker/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Reroll/", env!("CARGO_PKG_VERSION"), " (+https://github.com/spkesDE/Reroll)"))
             .build()
             .expect("static HTTP client configuration");
         Self { http, base: base.into().trim_end_matches('/').to_owned(), cache: Cache::new(cache_dir) }

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 /// The marker file's name, next to the executable.
 pub const MARKER: &str = "portable";
 /// Where a portable copy sends the user for a newer version.
-pub const RELEASES_URL: &str = "https://github.com/Sygnano/aram-mayhem-tracker/releases/latest";
+pub const RELEASES_URL: &str = "https://github.com/spkesDE/Reroll/releases/latest";
 
 /// How this copy was started, decided once at launch.
 #[derive(Debug, Clone, PartialEq)]

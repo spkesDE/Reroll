@@ -296,6 +296,7 @@ mod tests {
             name: name.into(),
             rarity: rarity.into(),
             icon_url: String::new(),
+            tags: vec![],
         }
     }
 

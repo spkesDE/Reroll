@@ -5,13 +5,20 @@
 // be changed here in the same commit.
 
 /** A card read off the screen. `rarity` is CommunityDragon's spelling (`kGold`). */
-export interface AugmentCard { id: number; name: string; rarity: string }
+export interface AugmentCard {
+  id: number;
+  name: string;
+  rarity: string;
+  tags: string[];
+}
 
 /** Where one card is, normalised to the client area (0..1). Computed backend-side from the measured
  *  card layout, so the overlay never recomputes it. */
 export interface CardAnchor {
   /** Horizontal centre of the card frame. */
   centerX: number;
+  /** Upper edge of the detected card frame. */
+  cardTopY: number;
   /** Where the panel's bottom edge goes. Panels grow upward from here, because the reroll button
    *  sits just below and anything growing down would cover it. */
   panelBottomY: number;
@@ -113,10 +120,10 @@ export interface ChampionStats {
   rank: number;
   /** What the rank is out of. Third of 173 and third of 5 are not the same claim. */
   poolSize: number;
-  winRate: number;
-  pickRate: number;
+  winRate: number | null;
+  pickRate: number | null;
   /** Games behind these numbers. */
-  sampleCount: number;
+  sampleCount: number | null;
 }
 
 /** One statistics block.
@@ -163,6 +170,8 @@ export interface Snapshot {
     stagesUnlocked: number;
   } | null;
   augments: {
+    seenCards: AugmentCard[];
+    selectedIds: number[];
     offer: { stage: number; cards: (AugmentCard | null)[] } | null;
     stagesSeen: number;
     offerDue: boolean;
@@ -175,7 +184,13 @@ export interface Snapshot {
   /** The backend believes the overlay should be on screen, loading screen included. */
   overlayActive: boolean;
   /** How the overlay draws, from the companion window's checkboxes. */
-  options: { simpleMode: boolean; showAugmentList: boolean };
+  options: {
+    simpleMode: boolean;
+    overlayOpacity: number;
+    overlayScale: number;
+    overlayOffsetY: number;
+    overlayOffsetX: number;
+  };
   /** Why the overlay window is, or is not, on screen. Every stage of that decision can fail quietly
    *  and they all look the same from outside — nothing drawn — so they are reported separately. */
   overlay: {
@@ -212,6 +227,7 @@ export interface Snapshot {
 
     /** The aramkit patch the champion table is for; empty before it has been fetched. */
     dataPatch: string;
+    source: string | null;
     /** The date aramkit built the data. */
     dataDate: string;
     /** `stale` when the table came off the on-disk copy because the service was unreachable. */
@@ -234,11 +250,11 @@ export interface Snapshot {
     error: string | null;
   };
   stats: {
-    offer: OfferStats | null;
+    offer: { augments: AugmentReference[] } | null;
     /** The ranked list for this offer's rarity. */
-    pool: PoolStats | null;
+    pool: { augments: AugmentReference[] } | null;
     /** The list one rarity up, present only while a card on screen is a golden reroll. */
-    upgradedPool: PoolStats | null;
+    upgradedPool: { augments: AugmentReference[] } | null;
     /** `stale` means the service was unreachable and this is the stored copy. */
     freshness: "live" | "stale" | null;
     loading: boolean;
@@ -263,7 +279,12 @@ export interface Snapshot {
     cardsOnScreen: boolean;
     /** How many cards the last scan found the row of: 3 or 4 (D-095). */
     cardCount: number;
-    lastOcr: { texts: string[]; scores: (number | null)[]; atGameTime: number; millis: number } | null;
+    lastOcr: {
+      texts: string[];
+      scores: (number | null)[];
+      atGameTime: number;
+      millis: number;
+    } | null;
     /** The raw stat anvil reading, when the cards on screen are shards. */
     anvil: AnvilRead | null;
     recentEvents: string[];
@@ -278,6 +299,12 @@ export interface Snapshot {
   };
   /** The downloaded statistics every champion's numbers come from (D-090). Nothing is shown until
    *  one is loaded. Mirrors `snapshot::DatasetView`. */
+  providers: {
+    opgg: string;
+    aramkit: string;
+    mayhem: string;
+    metadata: string;
+  };
   dataset: {
     loaded: boolean;
     patch: string | null;
@@ -339,7 +366,11 @@ export interface AnvilRead {
   titleTexts: string[];
   valueTexts: [string, string][];
   matches: ({ kind: string; score: number } | null)[];
-  decision: { tier: AnvilTier | null; shards: (string | null)[]; problem: string | null };
+  decision: {
+    tier: AnvilTier | null;
+    shards: (string | null)[];
+    problem: string | null;
+  };
 }
 
 /** The settings the companion window edits: all of `config.json`, and nothing else is in it
@@ -353,8 +384,6 @@ export interface AppConfig {
   overlayEnabled: boolean;
   /** Every block and panel shows its tier badge and nothing else. */
   simpleMode: boolean;
-  /** Draw the ranked augment list top right during an offer. */
-  showAugmentList: boolean;
   /** Accept the ready check one second after a game is found. */
   autoAccept: boolean;
   /** Closing the companion window hides it to the tray instead of quitting. */
@@ -365,6 +394,11 @@ export interface AppConfig {
   checkUpdatesOnStartup: boolean;
   /** Look for newer statistics every 24 hours. They are checked at every start regardless. */
   autoUpdateStatistics: boolean;
+  overlayOpacity: number;
+  overlayScale: number;
+  overlayOffsetY: number;
+  overlayOffsetX: number;
+  statsProvider: StatsProvider;
 }
 
 /** Where the update check stands. Mirrors `updates::UpdateStatus` in the backend. */
@@ -372,8 +406,18 @@ export type UpdateStatus =
   | { state: "idle" }
   | { state: "checking" }
   | { state: "upToDate"; current: string }
-  | { state: "available"; current: string; version: string; notes: string | null }
-  | { state: "downloading"; version: string; downloaded: number; total: number | null }
+  | {
+      state: "available";
+      current: string;
+      version: string;
+      notes: string | null;
+    }
+  | {
+      state: "downloading";
+      version: string;
+      downloaded: number;
+      total: number | null;
+    }
   | { state: "installing"; version: string }
   | { state: "failed"; message: string };
 
@@ -388,6 +432,90 @@ export interface InstallMode {
 /** The chat statuses the companion window can set. Mirrors `league_api::lcu::ChatStatus`. */
 export type ChatStatus = "online" | "away" | "offline";
 
-export interface CardFrame { score: number; present: boolean }
+export interface CardFrame {
+  score: number;
+  present: boolean;
+}
 
-export interface Reroll { score: number; present: boolean; spent: boolean }
+export interface Reroll {
+  score: number;
+  present: boolean;
+  spent: boolean;
+}
+
+export type StatsProvider = "auto" | "aramkit" | "opgg" | "communitydragon";
+export type GameMode = "mayhem" | "mayhem-classic";
+export interface ChampionTable {
+  source: string | null;
+  patch: string | null;
+  stale: boolean;
+  error: string | null;
+  champions: {
+    id: number;
+    name: string;
+    rank: number;
+    tier: string | null;
+    winRate: number | null;
+    pickRate: number | null;
+    sampleCount: number | null;
+  }[];
+}
+export interface BuildView {
+  source: string;
+  patch: string;
+  stale: boolean;
+  items: Record<string, string>;
+  categories: Record<string, string[]>;
+  archetypes: {
+    key: string;
+    pickRate: number;
+    sampleCount: number;
+    core: number[];
+    starters: { items: number[] }[];
+    boots: { id: number }[];
+    situational: { id: number }[];
+  }[];
+}
+export interface MatchRecord {
+  id: string;
+  champion: string;
+  mode: GameMode;
+  patch: string | null;
+  duration: number;
+  endedAt: number;
+  result: string | null;
+  kills: number | null;
+  deaths: number | null;
+  assists: number | null;
+}
+
+export interface AugmentReference {
+  id: number;
+  name: string | null;
+  block: "champion" | "global" | "none";
+  pickRate: number | null;
+  sampleCount: number | null;
+  lowSample: boolean;
+  source: string;
+  byStage: {
+    stage: number;
+    level: number;
+    pickRate: number;
+    sampleCount: number;
+    lowSample: boolean;
+  }[];
+  availableStages: number[];
+}
+
+export interface OpggGuide {
+  patch: string;
+  source: string;
+  balance: { label: string; value: string }[];
+  builds: {
+    core: number[];
+    pickRate: number | null;
+    winRate: number | null;
+    sampleCount: number | null;
+  }[];
+  items: Record<string, string>;
+}

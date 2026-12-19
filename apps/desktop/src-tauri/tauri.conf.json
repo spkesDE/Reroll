@@ -1,9 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ARAM Mayhem Tracker",
-  "mainBinaryName": "aram-mayhem-tracker",
-  "version": "1.4.2",
-  "identifier": "fr.sygnano.aram-mayhem-tracker",
+  "productName": "Reroll",
+  "mainBinaryName": "reroll",
+  "version": "2.0.0",
+  "identifier": "com.spkesde.reroll",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:16050",
@@ -15,17 +15,17 @@
     "windows": [
       {
         "label": "companion",
-        "title": "ARAM Mayhem Tracker",
-        "width": 420,
-        "height": 680,
-        "minWidth": 360,
+        "title": "Reroll",
+        "width": 1050,
+        "height": 760,
+        "minWidth": 570,
         "minHeight": 480,
         "resizable": true,
         "visible": false
       },
       {
         "label": "overlay",
-        "title": "ARAM Mayhem Tracker overlay",
+        "title": "Reroll overlay",
         "width": 800,
         "height": 450,
         "visible": false,
@@ -44,25 +44,35 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "createUpdaterArtifacts": true,
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.ico"
+    ],
     "resources": {
       "../../../LICENSE": "LICENSE.txt",
       "../../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
     },
     "windows": {
-      "webviewInstallMode": { "type": "embedBootstrapper" }
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      }
     }
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhBMkQxOTQ1MzdFREVFMkIKUldRcjd1MDNSUmt0aXFob2puUllaR2d5eHhFcVRXeEhQZW80NlU4RFc2QWtnUWFNL3F4VDZqNncK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU3RUY2NzkxNUNBQzEyMzIKUldReUVxeGNrV2Z2VjdBTkttditnL0U0Vi9aYk5DVXhBWCtHdE1rYTZoNm1qRlpDYlIvSmo4RHQK",
       "endpoints": [
-        "https://github.com/Sygnano/aram-mayhem-tracker/releases/latest/download/latest.json"
+        "https://github.com/spkesDE/Reroll/releases/latest/download/latest.json"
       ],
       "requireSignedVersion": true,
-      "windows": { "installMode": "passive" }
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

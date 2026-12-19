@@ -139,13 +139,14 @@ impl ChampionBundle {
 #[serde(rename_all = "camelCase", default)]
 pub struct ChampionRanking {
     pub id: i64,
+    pub provider_key: Option<String>,
     /// aramkit's own rank, 1 is best.
     pub rank: i64,
     pub tier: Option<String>,
     /// A fraction, as everywhere in this contract: 0.5778 is 57.78%.
-    pub win_rate: f64,
-    pub pick_rate: f64,
-    pub sample_count: i64,
+    pub win_rate: Option<f64>,
+    pub pick_rate: Option<f64>,
+    pub sample_count: Option<i64>,
 }
 
 /// Every champion aramkit ranks. Fetched once per patch and looked up locally, because champ select

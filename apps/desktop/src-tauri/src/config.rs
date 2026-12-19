@@ -38,10 +38,8 @@ pub struct Settings {
     /// Off hides the overlay everywhere, in game and on the client. Nothing else stops: the screen
     /// is still read and item sets are still written, so turning it back on mid-game picks up at once.
     pub overlay_enabled: bool,
-    /// Every block and panel shows its tier badge and nothing else.
+    /// Condensed overlay header without the detailed frequency and sample rows.
     pub simple_mode: bool,
-    /// Draw the ranked augment list top right during an offer.
-    pub show_augment_list: bool,
     /// Accept the ready check one second after a game is found. Any queue.
     pub auto_accept: bool,
     /// Closing the companion window hides it to the tray instead of quitting.
@@ -54,21 +52,30 @@ pub struct Settings {
     /// Look for newer statistics every 24 hours while the app runs. They are checked at every start
     /// whatever this says, and *Update now* checks at once (D-090).
     pub auto_update_statistics: bool,
+    pub overlay_opacity: f32,
+    pub overlay_scale: f32,
+    pub overlay_offset_y: i32,
+    pub overlay_offset_x: i32,
+    pub stats_provider: crate::providers::ProviderSelection,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             league_dir: None,
-            manage_item_sets: true,
+            manage_item_sets: false,
             overlay_enabled: true,
             simple_mode: false,
-            show_augment_list: true,
             auto_accept: false,
             keep_in_tray: false,
             start_minimized: false,
             check_updates_on_startup: true,
             auto_update_statistics: true,
+            overlay_opacity: 0.95,
+            overlay_scale: 1.0,
+            overlay_offset_y: 0,
+            overlay_offset_x: 0,
+            stats_provider: Default::default(),
         }
     }
 }
@@ -198,7 +205,7 @@ mod tests {
         let settings = Settings::load(&path);
         assert!(settings.auto_accept, "the user's own settings are kept");
         assert_eq!(settings.league_dir.as_deref(), Some(Path::new("D:\\Riot Games\\League of Legends")));
-        assert!(settings.manage_item_sets, "and the ones the file does not mention default");
+        assert!(!settings.manage_item_sets, "item sets are opt-in and no automatic write runs");
 
         let (tuning, source) = Tuning::load(&Tuning::path_beside(&path));
         assert_eq!(source, TuningSource::Defaults);
@@ -218,9 +225,13 @@ mod tests {
                 "leagueDir",
                 "manageItemSets",
                 "overlayEnabled",
-                "showAugmentList",
+                "overlayOffsetX",
+                "overlayOffsetY",
+                "overlayOpacity",
+                "overlayScale",
                 "simpleMode",
-                "startMinimized"
+                "startMinimized",
+                "statsProvider"
             ],
             "only settings are ever written"
         );

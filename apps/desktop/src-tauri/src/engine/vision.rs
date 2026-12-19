@@ -548,6 +548,7 @@ mod tests {
                 name: name.into(),
                 rarity: rarity.into(),
                 icon_url: String::new(),
+                tags: vec![],
             };
             // Also builds the matcher.
             st.set_static_data(StaticData {
@@ -648,6 +649,7 @@ mod tests {
         );
 
         let anchors = snap.augments.card_anchors.expect("the window size is known");
+        assert!(anchors.iter().all(|anchor| anchor.card_top_y > 0.0 && anchor.card_top_y < anchor.panel_bottom_y));
         assert_eq!(anchors.len(), 4);
         // The frame centres measured on the screenshot, in pixels of its 3440 width.
         for (i, (a, x)) in anchors.iter().zip([984.5, 1474.5, 1964.5, 2454.5]).enumerate() {
@@ -840,7 +842,23 @@ mod tests {
         let mut st = engine.lock();
         st.anvils.matcher = Some(Arc::new(ShardMatcher::new(st.tuning.matcher, &shards)));
         st.anvils.catalogue = Arc::new(shards);
-        st.anvils.rankings = Some(AnvilRankings { saved_at: Some(1), version: 1, groups: vec![group] });
+        let anvil_rankings = AnvilRankings { saved_at: Some(1), version: 1, groups: vec![group] };
+        st.anvils.rankings = Some(anvil_rankings.clone());
+        st.anvils.patch = "16.19".into();
+        st.dataset.current = Some(Arc::new(aramkit_client::StoredDataset {
+            manifest: aramkit_client::Manifest {
+                layout: 1,
+                patch: "16.19".into(),
+                data_date: "fixture".into(),
+                etag: None,
+                downloaded_at: 0,
+                folder: "fixture".into(),
+                champions: 1,
+            },
+            dir: Default::default(),
+            table: Default::default(),
+            anvil_rankings,
+        }));
         st.client.locked_champion = Some(champion_id);
     }
 

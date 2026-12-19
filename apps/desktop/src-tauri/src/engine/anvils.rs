@@ -12,10 +12,11 @@
 //!   never shows the other team. It is fetched once, when the Live Client first lists them, and it
 //!   breaks a tie between Armor and Magic Resist.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use aramkit_client::{AnvilCatalogue, AnvilRankings, AramkitClient, DamageSplit, Freshness};
+use aramkit_client::{AnvilCatalogue, AnvilRankings, AramkitClient, ChampionDamage, DamageSplit, Freshness};
 use mayhem_core::anvils::{AnvilTier, ShardInfo};
 use mayhem_vision::anvil::ShardMatcher;
 
@@ -128,9 +129,9 @@ async fn run(engine: Arc<Engine>) {
         log::info!("removed {removed} stored responses that are no longer used");
     }
     let mut catalogue_at: Option<Instant> = None;
-    // The enemy team a damage fetch last failed for, and when: retried, but only reported once.
-    let mut damage_failed: Option<(Vec<i64>, Instant)> = None;
-
+    let mut damage = DamageCache::default();
+    let mut damage_at: Option<Instant> = None;
+    let path = crate::providers::database_path(&engine);
     loop {
         tokio::time::sleep(TICK).await;
 
@@ -151,7 +152,10 @@ async fn run(engine: Arc<Engine>) {
                 || catalogue_at.is_none_or(|t| t.elapsed() >= CATALOGUE_REFRESH);
             let backing_off =
                 have_locale.as_deref() != Some(locale.as_str()) && catalogue_at.is_some_and(|t| t.elapsed() < RETRY);
-            if due && !backing_off {
+            if due && !backing_off && {
+                let st = engine.lock();
+                !crate::providers::busy(&st) && st.settings.stats_provider.allows_mayhem()
+            } {
                 catalogue_at = Some(Instant::now());
                 match client.anvils(&locale).await {
                     Ok(fetched) => {
@@ -179,43 +183,122 @@ async fn run(engine: Arc<Engine>) {
             }
         }
 
-        // The enemy team's damage split, once per game. The one request made in game (everything
-        // else stays off the network there): who the enemies are is not known any earlier.
-        if enemies.is_empty() {
-            if have_enemies.is_some() {
-                engine.lock().anvils.enemy_damage = None;
-            }
-        } else if have_enemies.as_ref() != Some(&enemies)
-            && damage_failed.as_ref().is_none_or(|(_, at)| at.elapsed() >= RETRY)
-        {
-            let result = match client.damage(&enemies).await {
-                Ok(response) => response.team.ok_or_else(|| "the service has no data for any of them".to_owned()),
-                Err(e) => Err(e.to_string()),
-            };
-            let mut st = engine.lock();
-            match result {
-                Ok(split) => {
-                    damage_failed = None;
-                    st.log_event(format!(
-                        "enemy damage: {:.0}% physical, {:.0}% magic, {:.0}% true over {} champions",
-                        split.physical * 100.0,
-                        split.magic * 100.0,
-                        split.true_damage * 100.0,
-                        enemies.len()
-                    ));
-                    st.anvils.enemy_damage = Some(EnemyDamage { champions: enemies, split });
+        // Prefetch public per-champion profiles in small batches while idle. The current enemy
+        // roster is never sent anywhere. A partial roster leaves the damage split unknown.
+        let (patch, ids, allowed) = {
+            let st = engine.lock();
+            (
+                st.dataset.manifest().map(|m| m.patch.clone()),
+                st.rankings.by_id.keys().copied().collect::<Vec<_>>(),
+                !crate::providers::busy(&st) && st.settings.stats_provider.allows_mayhem(),
+            )
+        };
+        if let Some(patch) = patch {
+            if damage.patch != patch {
+                damage = load_damage(&path, &patch)
+                    .unwrap_or_else(|_| DamageCache { patch: patch.clone(), ..Default::default() });
+                if damage.patch != patch {
+                    damage = DamageCache { patch: patch.clone(), ..Default::default() };
                 }
-                Err(e) => {
-                    // A split left over from another game must not be applied to this one.
-                    st.anvils.enemy_damage = None;
-                    if damage_failed.as_ref().map(|(ids, _)| ids) != Some(&enemies) {
-                        st.log_event(format!("could not fetch the enemy team's damage: {e}"));
+            }
+            if allowed
+                && damage_at.is_none_or(|t| Instant::now().saturating_duration_since(t) >= Duration::from_secs(8))
+            {
+                let batch: Vec<_> = ids.into_iter().filter(|id| !damage.requested.contains(id)).take(10).collect();
+                if !batch.is_empty() {
+                    damage_at = Some(Instant::now());
+                    match client.damage(&batch).await {
+                        Ok(response) if response.patch == patch => {
+                            damage.requested.extend(batch);
+                            for profile in response.champions {
+                                if profile.damage_per_game > 0.0 && profile.sample_count > 0 {
+                                    damage.profiles.insert(profile.id, profile);
+                                }
+                            }
+                            if let Err(e) = save_damage(&path, &damage) {
+                                log::warn!("damage cache: {e}");
+                            }
+                        }
+                        Ok(_) => {
+                            log::debug!("damage dataset patch changed");
+                            damage_at = Some(Instant::now() + Duration::from_secs(60));
+                        }
+                        Err(e) => {
+                            log::debug!("damage profile refresh: {e}");
+                            damage_at = Some(Instant::now() + Duration::from_secs(60));
+                        }
                     }
-                    damage_failed = Some((enemies, Instant::now()));
                 }
             }
         }
+        let mut st = engine.lock();
+        if enemies.is_empty()
+            || !crate::providers::mayhem_data_allowed(&st)
+            || st.static_data.as_ref().is_some_and(|d| d.patch != damage.patch)
+        {
+            st.anvils.enemy_damage = None;
+        } else if have_enemies.as_ref() != Some(&enemies) {
+            st.anvils.enemy_damage =
+                team_split(&damage.profiles, &enemies).map(|split| EnemyDamage { champions: enemies, split });
+        }
     }
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct DamageCache {
+    patch: String,
+    requested: HashSet<i64>,
+    profiles: HashMap<i64, ChampionDamage>,
+}
+fn load_damage(path: &std::path::Path, patch: &str) -> Result<DamageCache, String> {
+    let db = crate::providers::open_database(path)?;
+    let body: String = db
+        .query_row(
+            "SELECT payload FROM provider_cache WHERE provider='aramkit-damage' AND mode='mayhem' AND patch=?1",
+            [patch],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    serde_json::from_str(&body).map_err(|e| e.to_string())
+}
+fn save_damage(path: &std::path::Path, data: &DamageCache) -> Result<(), String> {
+    let mut db = crate::providers::open_database(path)?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT OR REPLACE INTO provider_cache VALUES ('aramkit-damage','mayhem',?1,?2,?3)",
+        rusqlite::params![
+            data.patch,
+            crate::providers::unix_now(),
+            serde_json::to_string(data).map_err(|e| e.to_string())?
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM provider_cache WHERE provider='aramkit-damage' AND mode='mayhem' AND patch!=?1",
+        [&data.patch],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+fn team_split(profiles: &HashMap<i64, ChampionDamage>, enemies: &[i64]) -> Option<DamageSplit> {
+    let mut split = DamageSplit::default();
+    let mut total = 0.0;
+    for id in enemies {
+        let p = profiles.get(id)?;
+        let weight = p.damage_per_game;
+        total += weight;
+        split.physical += p.split.physical * weight;
+        split.magic += p.split.magic * weight;
+        split.true_damage += p.split.true_damage * weight;
+    }
+    if total <= 0.0 || !total.is_finite() {
+        return None;
+    }
+    Some(DamageSplit {
+        physical: split.physical / total,
+        magic: split.magic / total,
+        true_damage: split.true_damage / total,
+    })
 }
 
 #[cfg(test)]
@@ -254,5 +337,31 @@ mod tests {
         let shards = shards_from(&catalogue);
         assert_eq!(shards.len(), 1);
         assert_eq!(shards[0].tier, AnvilTier::Gold);
+    }
+    #[test]
+    fn composition_requires_complete_cached_profiles_and_weights_damage() {
+        let profiles = HashMap::from([
+            (
+                1,
+                ChampionDamage {
+                    id: 1,
+                    split: DamageSplit { physical: 1.0, magic: 0.0, true_damage: 0.0 },
+                    damage_per_game: 300.0,
+                    sample_count: 100,
+                },
+            ),
+            (
+                2,
+                ChampionDamage {
+                    id: 2,
+                    split: DamageSplit { physical: 0.0, magic: 1.0, true_damage: 0.0 },
+                    damage_per_game: 100.0,
+                    sample_count: 100,
+                },
+            ),
+        ]);
+        let split = team_split(&profiles, &[1, 2]).unwrap();
+        assert!((split.physical - 0.75).abs() < 1e-8);
+        assert!(team_split(&profiles, &[1, 3]).is_none());
     }
 }

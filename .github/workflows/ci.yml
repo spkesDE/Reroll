@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, modernization]
   pull_request:
+  workflow_dispatch:
   # The release workflow calls this, so a red commit cannot ship.
   workflow_call:
 
@@ -51,6 +52,12 @@ jobs:
       - name: Typecheck
         if: matrix.check == 'clippy'
         run: pnpm typecheck
+      - name: Frontend lint
+        if: matrix.check == 'clippy'
+        run: pnpm lint
+      - name: Frontend formatting
+        if: matrix.check == 'clippy'
+        run: pnpm format:check
       # Both jobs need it: `tauri::generate_context!` embeds `apps/desktop/dist`, in clippy too.
       - name: Build the frontend
         run: pnpm --filter desktop build
@@ -95,6 +102,12 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
+      - name: Frontend lint
+        if: matrix.check == 'clippy'
+        run: pnpm lint
+      - name: Frontend formatting
+        if: matrix.check == 'clippy'
+        run: pnpm format:check
       - name: Lint and format
         run: pnpm exec biome ci .
       - name: Test

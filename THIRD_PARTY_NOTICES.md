@@ -366,3 +366,21 @@ expressions found: (MIT OR Apache-2.0) AND Unicode-3.0; 0BSD OR MIT OR Apache-2.
 | react | 19.3.0 | MIT | https://github.com/react/react.git |
 | react-dom | 19.3.0 | MIT | https://github.com/react/react.git |
 | scheduler | 0.28.0 | MIT | https://github.com/react/react.git |
+
+
+## Reroll 2.0 additions
+
+The upstream notice list above is preserved as provenance. Reroll replaces its React UI with Vue and Vue Router, and adds a bundled SQLite store.
+
+| Package | License | Source |
+| --- | --- | --- |
+| Vue 3 | MIT | https://github.com/vuejs/core |
+| Vue Router | MIT | https://github.com/vuejs/router |
+| rusqlite and libsqlite3-sys | MIT | https://github.com/rusqlite/rusqlite |
+| SQLite | Public domain | https://sqlite.org/copyright.html |
+| fallible-iterator and fallible-streaming-iterator | MIT OR Apache-2.0 | https://github.com/sfackler/fallible-iterator, https://github.com/sfackler/fallible-streaming-iterator |
+| hashlink | MIT OR Apache-2.0 | https://github.com/kyren/hashlink |
+| foldhash | Zlib | https://github.com/orlp/foldhash |
+| hashbrown | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
+
+Vue copyright (c) 2018-present, Yuxi (Evan) You. Vue Router copyright (c) 2019-present Eduardo San Martin Morote. Both are distributed under the MIT license, whose full text is in LICENSE. The original Sygnano copyright is retained there.

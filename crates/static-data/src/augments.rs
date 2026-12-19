@@ -12,6 +12,8 @@ pub struct CherryAugment {
     pub name_tra: String,
     pub augment_small_icon_path: String,
     pub rarity: String,
+    #[serde(default)]
+    pub augment_display_tags: Vec<String>,
 }
 
 /// A row of `augment-lists.json`.
@@ -31,6 +33,8 @@ pub struct PoolAugment {
     pub name: String,
     pub rarity: String,
     pub icon_url: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 /// The pool for `mode` (e.g. `KIWI`), with the pool entries that did not resolve. Research found
@@ -53,6 +57,7 @@ pub fn build_pool(
                 name: a.name_tra.clone(),
                 rarity: a.rarity.clone(),
                 icon_url: icon_url(icon_base, &a.augment_small_icon_path),
+                tags: a.augment_display_tags.clone(),
             }),
             None => unmatched.push(name_id.to_owned()),
         }

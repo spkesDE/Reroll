@@ -5,8 +5,7 @@ target/
 node_modules/
 dist/
 apps/desktop/src-tauri/gen/
-# Private: design docs and Claude Code configuration.
-docs/
+# Private Claude Code configuration.
 .claude/
 CLAUDE.md
 
@@ -15,6 +14,9 @@ CLAUDE.md
 *.db
 *.db-wal
 *.db-shm
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 
 .env
 .env.*

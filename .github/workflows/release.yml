@@ -107,18 +107,17 @@ jobs:
           tagName: ${{ needs.version.outputs.tag }}
           # The tag is made on publishing, on the commit that was built (not wherever main is then).
           releaseCommitish: ${{ github.sha }}
-          releaseName: ARAM Mayhem Tracker ${{ needs.version.outputs.tag }}
+          releaseName: Reroll ${{ needs.version.outputs.tag }}
           releaseBody: |
-            Download `ARAM Mayhem Tracker_*_x64-setup.exe` below and run it. Installed copies with
+            Download `Reroll_*_x64-setup.exe` below and run it. Installed copies with
             this version or later can update from the app: *Updates*, then *Check for updates*.
 
-            Or, to run it without installing, download `ARAM Mayhem Tracker_*_x64-portable.zip`,
-            extract it to a folder you own and run `aram-mayhem-tracker.exe`. Its settings stay in
+            Or, to run it without installing, download `Reroll_*_x64-portable.zip`,
+            extract it to a folder you own and run `reroll.exe`. Its settings stay in
             a `data` folder beside it. It needs Microsoft Edge WebView2, which Windows 11 has. To
             update it, replace the folder's contents with the new zip's, keeping `data`.
 
-            Before installing, read [Before you install](https://github.com/Sygnano/aram-mayhem-tracker#before-you-install):
-            with *Manage item sets* on, the app replaces every item page on your account.
+            See the [Reroll README](https://github.com/spkesDE/Reroll) for supported modes and data sources.
           releaseDraft: true
           # Not a pre-release: GitHub's "latest release" (what the update feed follows) skips those.
           prerelease: false
@@ -134,12 +133,12 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           $version = $env:TAG.TrimStart('v')
-          $dir = 'ARAM Mayhem Tracker'
+          $dir = 'Reroll'
           New-Item -ItemType Directory $dir | Out-Null
-          Copy-Item target/release/aram-mayhem-tracker.exe $dir
+          Copy-Item target/release/reroll.exe $dir
           Copy-Item LICENSE "$dir/LICENSE.txt"
           Copy-Item THIRD_PARTY_NOTICES.md $dir
           New-Item -ItemType File "$dir/portable" | Out-Null
-          $zip = "ARAM Mayhem Tracker_${version}_x64-portable.zip"
+          $zip = "Reroll_${version}_x64-portable.zip"
           Compress-Archive -Path $dir -DestinationPath $zip
           gh release upload $env:TAG $zip --clobber

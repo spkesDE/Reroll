@@ -46,6 +46,7 @@ impl StaticData {
 /// What `champion-summary.json` reduces to: [`StaticData::champion_ids`] and
 /// [`StaticData::champion_names`].
 pub type ChampionIndex = (HashMap<String, i64>, HashMap<i64, String>);
+pub type ItemCatalogue = (HashMap<i64, String>, HashMap<i64, Vec<String>>);
 
 pub struct CDragon {
     http: reqwest::Client,
@@ -185,6 +186,22 @@ impl CDragon {
     pub async fn champions(&self, patch: &str) -> Result<ChampionIndex, StaticDataError> {
         let champions: Vec<ChampionSummary> = self.file(patch, "default", "champion-summary.json").await?;
         Ok((crate::champions::index(&champions), crate::champions::names(&champions)))
+    }
+
+    /// Localized item display names from the patch-pinned public game-data catalogue.
+    pub async fn items(&self, patch: &str, locale: &str) -> Result<ItemCatalogue, StaticDataError> {
+        #[derive(Deserialize)]
+        struct Item {
+            id: i64,
+            name: String,
+            #[serde(default)]
+            categories: Vec<String>,
+        }
+        let items: Vec<Item> = self.file(patch, locale, "items.json").await?;
+        Ok((
+            items.iter().map(|item| (item.id, item.name.clone())).collect(),
+            items.into_iter().map(|item| (item.id, item.categories)).collect(),
+        ))
     }
 
     /// Loads both Mayhem pools for the current patch, in the game's locale (augment names must be

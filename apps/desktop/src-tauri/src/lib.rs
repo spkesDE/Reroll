@@ -1,11 +1,14 @@
 //! ARAM Mayhem Tracker desktop app: wires the engine to two windows.
 
+mod augment_icons;
 mod commands;
 mod config;
 mod engine;
+mod history;
 mod logging;
 mod overlay;
 mod portable;
+mod providers;
 mod shell;
 mod updates;
 
@@ -57,10 +60,16 @@ pub fn run() {
         ))
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
+            augment_icons::get_augment_icons,
             commands::get_config,
             commands::save_settings,
             commands::update_statistics,
-            commands::swap_to_champion,
+            providers::get_champion_table,
+            providers::get_build,
+            providers::opgg::get_opgg_guide,
+            providers::export_build,
+            history::get_history,
+            commands::set_selected_augments,
             commands::get_chat_status,
             commands::set_chat_status,
             commands::report_frontend_error,
@@ -101,7 +110,8 @@ pub fn run() {
             engine::anvils::spawn(engine.clone());
             engine::champselect::spawn(engine.clone());
             engine::stats::spawn(engine.clone());
-            engine::itemsets::spawn(engine.clone());
+            providers::opgg::spawn(engine.clone());
+            augment_icons::spawn(engine.clone());
 
             let handle = app.handle().clone();
             // The setting is read once, at start: that is the only moment it is about.

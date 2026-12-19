@@ -12,16 +12,6 @@ use super::Engine;
 const POLL: Duration = Duration::from_secs(1);
 const IDLE_POLL: Duration = Duration::from_secs(3);
 const SESSION_REFRESH: Duration = Duration::from_secs(5);
-/// While in queue with auto accept on. The accept is timed from the ready check appearing, which a
-/// 1 Hz poll would see up to a second late.
-const QUEUE_POLL: Duration = Duration::from_millis(250);
-/// While a bench swap is armed and swaps have not opened yet (D-094). The swap is sent on the read
-/// that first shows `FINALIZATION`, so this is how late it can be: at 1 Hz it was up to a second
-/// behind the client. Only for the seconds a swap is waiting, so the LCU is not read this often
-/// otherwise.
-const ARMED_POLL: Duration = Duration::from_millis(100);
-/// How long a ready check is left alone before it is accepted.
-const ACCEPT_DELAY: Duration = Duration::from_secs(1);
 /// Phase reads in a row that may time out before the client is taken to be gone.
 ///
 /// A timeout is not a closed client. The LCU stops answering for seconds at a time exactly when it
@@ -47,9 +37,6 @@ pub async fn run(engine: Arc<Engine>) {
     let mut lcu: Option<LcuClient> = None;
     let mut failures_in_a_row = 0u32;
     let mut last_session = Instant::now() - SESSION_REFRESH;
-    // When the ready check on screen was first seen, and whether it still wants an answer from us.
-    let mut ready_check: Option<(Instant, bool)> = None;
-
     loop {
         ensure_static_data(&engine, false);
 
@@ -116,6 +103,19 @@ pub async fn run(engine: Arc<Engine>) {
                         let session = client.gameflow_session().await.ok();
                         let queue = session.as_ref().and_then(QueueInfo::from_session);
                         let mut st = engine.lock();
+                        if let Some(id) = session
+                            .as_ref()
+                            .and_then(|v| v.pointer("/gameData/gameId"))
+                            .and_then(|v| v.as_u64())
+                            .filter(|id| *id > 0)
+                        {
+                            st.client.match_id = Some(id);
+                        } else if matches!(
+                            phase,
+                            GameflowPhase::Lobby | GameflowPhase::Matchmaking | GameflowPhase::ChampSelect
+                        ) {
+                            st.client.match_id = None;
+                        }
                         if changed {
                             st.log_event(format!("gameflow phase: {}", String::from(phase.clone())));
                         }
@@ -124,15 +124,6 @@ pub async fn run(engine: Arc<Engine>) {
                         if queue.is_some() || matches!(phase, GameflowPhase::Lobby | GameflowPhase::Matchmaking) {
                             st.client.queue = queue;
                         }
-                    }
-                    if matches!(phase, GameflowPhase::ReadyCheck) {
-                        let (seen, pending) = ready_check.get_or_insert((Instant::now(), true));
-                        let wanted = engine.lock().settings.auto_accept;
-                        if wanted && *pending && seen.elapsed() >= ACCEPT_DELAY {
-                            *pending = !accept_ready_check(client, &engine).await;
-                        }
-                    } else {
-                        ready_check = None;
                     }
                     // Only ask during champ select; elsewhere the endpoint 404s and the answer
                     // would be meaningless anyway. One read serves both the item-set writer (which
@@ -165,19 +156,12 @@ pub async fn run(engine: Arc<Engine>) {
                         }
                         // Not in champ select any more: it really is over.
                         None => {
-                            if st.client.locked_champion.is_some() {
-                                // Forget what we wrote so the next lock-in writes again.
-                                st.item_sets.written_for = None;
-                            }
                             st.client.locked_champion = None;
                             st.champ_select.clear();
                         }
                     }
                     st.client.error = None;
                     drop(st);
-                    // An armed swap goes out from here, on the read that first shows swaps open,
-                    // rather than waiting for the layout loop's next tick (D-094).
-                    super::champselect::fire_due_swap(&engine);
                 }
                 Err(e) => {
                     failures_in_a_row += 1;
@@ -194,7 +178,6 @@ pub async fn run(engine: Arc<Engine>) {
                             _ => format!("League client stopped answering ({e}); looking for it again"),
                         });
                         lcu = None;
-                        ready_check = None;
                         failures_in_a_row = 0;
                     } else if matches!(e, ApiError::Transport(_)) {
                         // **Keep what we had**, the same rule as for a champ-select read: the phase,
@@ -209,38 +192,8 @@ pub async fn run(engine: Arc<Engine>) {
             }
         }
 
-        let (in_queue, armed) = {
-            let st = engine.lock();
-            let in_queue = st.settings.auto_accept
-                && matches!(st.client.phase, Some(GameflowPhase::Matchmaking | GameflowPhase::ReadyCheck));
-            (in_queue, st.champ_select.waiting_to_swap())
-        };
-        let pause = match (&lcu, in_queue, armed) {
-            (None, _, _) => IDLE_POLL,
-            (Some(_), _, true) => ARMED_POLL,
-            (Some(_), true, false) => QUEUE_POLL,
-            (Some(_), false, false) => POLL,
-        };
+        let pause = if lcu.is_some() { POLL } else { IDLE_POLL };
         tokio::time::sleep(pause).await;
-    }
-}
-
-/// Accepts the ready check on screen, unless the player has already answered it themselves.
-///
-/// Returns whether the ready check is dealt with. A failed read is not: it is asked again on the
-/// next tick. A failed accept is, so one bad ready check is one line in the log and not forty.
-async fn accept_ready_check(client: &LcuClient, engine: &Engine) -> bool {
-    match client.ready_check_answered().await {
-        Ok(true) => true,
-        Ok(false) => {
-            let result = client.accept_ready_check().await;
-            engine.lock().log_event(match result {
-                Ok(()) => "ready check accepted".into(),
-                Err(e) => format!("ready check accept failed: {e}"),
-            });
-            true
-        }
-        Err(_) => false,
     }
 }
 
@@ -249,7 +202,7 @@ async fn accept_ready_check(client: &LcuClient, engine: &Engine) -> bool {
 pub fn ensure_static_data(engine: &Arc<Engine>, force: bool) {
     let locale = {
         let mut st = engine.lock();
-        if st.static_data.is_some() || st.static_loading || (st.static_error.is_some() && !force) {
+        if st.game.is_some() || st.static_data.is_some() || st.static_loading || (st.static_error.is_some() && !force) {
             return;
         }
         st.static_loading = true;
@@ -259,6 +212,11 @@ pub fn ensure_static_data(engine: &Arc<Engine>, force: bool) {
     tauri::async_runtime::spawn(async move {
         let cd = CDragon::new(engine.cache_dir.clone());
         let result = cd.load(locale.as_deref()).await;
+        let (item_names, item_categories) = if let Ok(data) = &result {
+            cd.items(&data.patch, &data.locale).await.unwrap_or_default()
+        } else {
+            Default::default()
+        };
         let mut st = engine.lock();
         st.static_loading = false;
         // The locale can arrive while this load is in flight (the first tick starts one before the
@@ -274,7 +232,11 @@ pub fn ensure_static_data(engine: &Arc<Engine>, force: bool) {
             return;
         }
         match result {
-            Ok(data) => st.set_static_data(data),
+            Ok(data) => {
+                st.item_names = item_names;
+                st.item_categories = item_categories;
+                st.set_static_data(data);
+            }
             Err(e) => {
                 st.static_error = Some(e.to_string());
                 st.log_event(format!("static data failed: {e}"));
@@ -289,16 +251,44 @@ pub fn ensure_static_data(engine: &Arc<Engine>, force: bool) {
 /// still be read and named; but with no index no champion resolves to an id, and every offer shows
 /// "champion unknown" until it comes back.
 pub async fn static_retry_loop(engine: Arc<Engine>) {
+    let mut last_patch_check = Instant::now();
     loop {
         tokio::time::sleep(Duration::from_secs(60)).await;
         let (failed, without_champions) = {
             let st = engine.lock();
+            if crate::providers::busy(&st) {
+                continue;
+            }
             let failed = st.static_data.is_none() && !st.static_loading && st.static_error.is_some();
             let without = st.static_data.as_ref().filter(|d| d.champion_ids.is_empty()).map(|d| d.patch.clone());
             (failed, without)
         };
         if failed {
             ensure_static_data(&engine, true);
+        }
+        if last_patch_check.elapsed() >= Duration::from_secs(6 * 3600) {
+            last_patch_check = Instant::now();
+            let (locale, patch) = {
+                let st = engine.lock();
+                (st.client.locale.clone(), st.static_data.as_ref().map(|d| d.patch.clone()))
+            };
+            let cd = CDragon::new(engine.cache_dir.clone());
+            if let Ok(current) = cd.current_patch().await {
+                if patch.as_deref() != Some(&current) && !crate::providers::busy(&engine.lock()) {
+                    if let Ok(data) = cd.load(locale.as_deref()).await {
+                        let (item_names, item_categories) =
+                            cd.items(&data.patch, &data.locale).await.unwrap_or_default();
+                        let mut st = engine.lock();
+                        if st.client.locale == locale && !crate::providers::busy(&st) {
+                            st.item_names = item_names;
+                            st.item_categories = item_categories;
+                            st.set_static_data(data);
+                            st.dataset.update_requested = true;
+                            st.opgg_update_requested = true;
+                        }
+                    }
+                }
+            }
         }
         if let Some(patch) = without_champions {
             retry_champion_index(&engine, &patch).await;

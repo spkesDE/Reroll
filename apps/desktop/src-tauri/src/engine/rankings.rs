@@ -27,6 +27,7 @@ pub struct Rankings {
     /// the downloaded dataset, which is on disk by design.
     pub freshness: Option<Freshness>,
     pub error: Option<String>,
+    pub source: Option<String>,
 }
 
 impl Rankings {
@@ -39,6 +40,7 @@ impl Rankings {
             data_date: table.data_date.clone(),
             freshness: None,
             error: None,
+            source: Some("ARAMKit".into()),
         }
     }
 

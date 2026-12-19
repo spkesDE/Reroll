@@ -26,6 +26,7 @@ pub struct AppSnapshot {
     pub static_data: StaticDataView,
     /// The downloaded statistics every champion's numbers come from.
     pub dataset: DatasetView,
+    pub providers: crate::providers::ProviderStatus,
     /// The stat anvil offer on screen, ranked for the champion.
     pub anvil: AnvilView,
     pub diagnostics: DiagnosticsView,
@@ -50,7 +51,10 @@ pub struct DiagnosticsView {
 #[serde(rename_all = "camelCase")]
 pub struct OverlayOptions {
     pub simple_mode: bool,
-    pub show_augment_list: bool,
+    pub overlay_opacity: f32,
+    pub overlay_scale: f32,
+    pub overlay_offset_y: i32,
+    pub overlay_offset_x: i32,
 }
 
 /// What the overlay draws on a stat anvil offer.
@@ -124,11 +128,14 @@ pub struct AugmentCard {
     pub name: String,
     /// CommunityDragon's spelling, `kGold`.
     pub rarity: String,
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AugmentsView {
+    pub seen_cards: Vec<AugmentCard>,
+    pub selected_ids: Vec<i64>,
     /// The offer on screen right now, if any.
     pub offer: Option<OfferView>,
     pub stages_seen: u8,
@@ -162,6 +169,8 @@ pub struct OfferView {
 pub struct CardAnchor {
     /// Horizontal centre of the card frame.
     pub center_x: f32,
+    /// The upper edge of the card frame, normalized to the host window.
+    pub card_top_y: f32,
     /// Where a panel's **bottom edge** goes. Panels are anchored by their bottom and grow upwards,
     /// because the reroll button sits just below and anything growing downwards would cover it.
     pub panel_bottom_y: f32,
@@ -298,6 +307,7 @@ pub struct ChampSelectView {
     // -- invented; now that they are real, it says which patch they are for instead.
     /// The aramkit patch the champion table is for, empty before it has been fetched.
     pub data_patch: String,
+    pub source: Option<String>,
     /// The date aramkit built the data.
     pub data_date: String,
     /// `stale` when the table came off the on-disk copy because the service was unreachable.
@@ -377,22 +387,78 @@ pub struct OfferStats {
     pub ranking: Vec<i64>,
 }
 
-/// Augment statistics for the offer on screen, from our caching service.
+/// Public-facing frequency reference. Win rates, derived grades and outcome rankings stay out of
+/// the webview, including its diagnostic data.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AugmentReference {
+    pub id: i64,
+    pub name: Option<String>,
+    pub block: Block,
+    pub pick_rate: Option<f64>,
+    pub sample_count: Option<i64>,
+    pub low_sample: bool,
+    pub source: String,
+    pub by_stage: Vec<StageFrequency>,
+    pub available_stages: Vec<i64>,
+}
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageFrequency {
+    pub stage: u8,
+    pub level: u8,
+    pub pick_rate: f64,
+    pub sample_count: i64,
+    pub low_sample: bool,
+}
+impl From<&RankedAugment> for AugmentReference {
+    fn from(a: &RankedAugment) -> Self {
+        Self {
+            id: a.info.id,
+            name: a.info.name.clone(),
+            block: a.block,
+            pick_rate: a.info.pick_rate,
+            sample_count: (a.info.sample_count > 0).then_some(a.info.sample_count),
+            low_sample: a.info.low_sample,
+            source: a.info.source.clone(),
+            by_stage: a
+                .info
+                .by_stage
+                .iter()
+                .filter(|v| v.sample_count > 0 && (0.0..=1.0).contains(&v.pick_rate))
+                .map(|v| StageFrequency {
+                    stage: v.stage,
+                    level: v.level,
+                    pick_rate: v.pick_rate,
+                    sample_count: v.sample_count,
+                    low_sample: v.low_sample,
+                })
+                .collect(),
+            available_stages: a.info.available_stages.clone(),
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferenceRows {
+    pub augments: Vec<AugmentReference>,
+}
+impl ReferenceRows {
+    pub fn from_rows(rows: &[RankedAugment]) -> Self {
+        let mut augments: Vec<_> = rows.iter().map(AugmentReference::from).collect();
+        augments.sort_by_key(|a| a.id);
+        Self { augments }
+    }
+}
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatsView {
-    /// The cards on screen, three or four, with their win rates, deltas and per-stage numbers, best first.
-    pub offer: Option<OfferStats>,
-    /// The ranked list for this offer's rarity, which the overlay opens top right.
-    pub pool: Option<PoolStats>,
-    /// The list one rarity up, present only while a card on screen is a golden reroll: that
-    /// card's rank is its place in this list, not in `pool`.
-    pub upgraded_pool: Option<PoolStats>,
-    /// `live` or `stale`; `stale` means the service was unreachable and this is the stored copy.
+    pub offer: Option<ReferenceRows>,
+    pub pool: Option<ReferenceRows>,
+    pub upgraded_pool: Option<ReferenceRows>,
     pub freshness: Option<aramkit_client::Freshness>,
     pub loading: bool,
     pub error: Option<String>,
-    /// An offer is on screen but the champion could not be identified, so no lookup is possible.
     pub champion_unknown: bool,
 }
 
@@ -424,4 +490,44 @@ pub struct StaticDataView {
     pub pool_size: usize,
     pub offline: bool,
     pub error: Option<String>,
+}
+
+#[cfg(test)]
+mod frequency_tests {
+    use super::*;
+    #[test]
+    fn overlay_reference_contains_frequency_and_sample_but_no_outcome_rates() {
+        let row = RankedAugment {
+            info: aramkit_client::AugmentInfo {
+                id: 1,
+                win_rate: Some(0.61),
+                delta_pp: Some(5.),
+                pick_rate: Some(0.12),
+                sample_count: 500,
+                source: "stage".into(),
+                by_stage: vec![aramkit_client::StageInfo {
+                    stage: 1,
+                    level: 1,
+                    win_rate: 0.61,
+                    delta_pp: 5.,
+                    pick_rate: 0.12,
+                    sample_count: 500,
+                    low_sample: false,
+                }],
+                ..Default::default()
+            },
+            block: Block::Champion,
+            grade: Grade::S,
+            pool_rank: Some(1),
+            pool_rank_of: Some(10),
+        };
+        let value = serde_json::to_value(AugmentReference::from(&row)).unwrap();
+        assert_eq!(value["pickRate"], 0.12);
+        assert_eq!(value["sampleCount"], 500);
+        assert_eq!(value["byStage"][0]["pickRate"], 0.12);
+        assert!(value.get("winRate").is_none());
+        assert!(value.get("deltaPp").is_none());
+        assert!(value.get("grade").is_none());
+        assert!(value["byStage"][0].get("winRate").is_none());
+    }
 }

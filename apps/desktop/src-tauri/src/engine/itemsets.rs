@@ -1,40 +1,11 @@
-//! LCU item sets, one per archetype.
-//!
-//! Two halves: [`build`] turns the service's archetypes into the JSON the LCU stores, which is pure
-//! and tested here; and [`run`] watches champ select and writes them on lock-in, which is not,
-//! because it needs a running client.
-//!
-//! **This replaces every item set on the account.** `PUT /lol-item-sets/v1/item-sets/{id}/sets`
-//! takes the whole collection, so there is no way to add ours without rewriting the rest. That is
-//! the behaviour you asked for; the *Manage item sets* setting is what guards it. For the same
-//! reason the client's own recommended pages (`Config/Global/Recommended` in the install folder) are
-//! deleted at the same time, so only ours show in the shop.
-
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+//! Pure item-set generation for manual export.
 
 use aramkit_client::ArchetypeBuild;
-use league_api::lcu::LcuClient;
-use mayhem_core::queues;
 use serde_json::{json, Value};
-
-use super::Engine;
-
-/// Champ select is short; this is the lag between locking in and the sets appearing.
-const TICK: Duration = Duration::from_millis(600);
 
 /// The ARAM map. Mayhem runs on the Howling Abyss, so the sets are tagged for it and stay out of
 /// the way on Summoner's Rift.
 const ARAM_MAP: i64 = 12;
-
-#[derive(Debug, Clone, Default)]
-pub struct ItemSetState {
-    /// The champion whose sets are currently written, so locking the same champion twice is a
-    /// no-op rather than a second write.
-    pub written_for: Option<i64>,
-    pub error: Option<String>,
-}
 
 /// The mode's name as the client shows it, in the client's language.
 fn mode_name(locale: Option<&str>) -> &'static str {
@@ -152,127 +123,6 @@ fn block(name: &str, items: &[i64]) -> Value {
 fn dedupe(ids: &[i64]) -> Vec<i64> {
     let mut seen = std::collections::HashSet::new();
     ids.iter().copied().filter(|id| seen.insert(*id)).collect()
-}
-
-pub fn spawn(engine: Arc<Engine>) {
-    super::spawn_task(&engine, "the item-set writer", run(engine.clone()));
-}
-
-async fn run(engine: Arc<Engine>) {
-    loop {
-        tokio::time::sleep(TICK).await;
-
-        // Everything that reads state happens here, before any await: the state is behind a plain
-        // `std::sync::Mutex`. The build itself was fetched at lock-in by `champion.rs`, so there is
-        // nothing to download at this point.
-        let Some(job) = ({
-            let st = engine.lock();
-            pending_job(&st)
-        }) else {
-            continue;
-        };
-
-        if job.archetypes.is_empty() {
-            let mut st = engine.lock();
-            st.item_sets.written_for = Some(job.champion_id);
-            st.log_event(format!("item sets skipped: no archetypes for champion {}", job.champion_id));
-            continue;
-        }
-
-        if let Some(dir) = &job.recommended_dir {
-            match remove_recommended(dir).await {
-                Ok(true) => engine.lock().log_event(format!("deleted {}", dir.display())),
-                Ok(false) => {}
-                Err(e) => engine.lock().log_event(format!("could not delete {}: {e}", dir.display())),
-            }
-        }
-
-        let sets = build(job.champion_id, &job.champion_name, job.locale.as_deref(), &job.archetypes, &job.patch);
-        let count = job.archetypes.len();
-        let lcu = LcuClient::new(&job.credentials);
-
-        let result = match lcu.current_summoner_id().await {
-            Ok(id) => lcu.replace_item_sets(id, sets).await.map_err(|e| e.to_string()),
-            Err(e) => Err(e.to_string()),
-        };
-
-        let mut st = engine.lock();
-        // Set on failure too, on purpose: **a failed write is not retried** for this champion. The
-        // write replaces every item set on the account, and a client that refused it once will
-        // refuse it again 600 ms later; retrying would hammer the endpoint and fill the log for the
-        // rest of champ select. The error is shown instead, and the next lock-in (a swap, or the
-        // next game) tries again, because leaving champ select clears `written_for`.
-        st.item_sets.written_for = Some(job.champion_id);
-        match result {
-            Ok(()) => {
-                st.item_sets.error = None;
-                st.log_event(format!(
-                    "wrote {count} item sets for champion {} (replacing all others)",
-                    job.champion_id
-                ));
-            }
-            Err(e) => {
-                st.item_sets.error = Some(e.clone());
-                st.log_event(format!("could not write item sets: {e}"));
-            }
-        }
-    }
-}
-
-/// Deletes the client's recommended item pages. `Ok(false)` when there were none.
-async fn remove_recommended(dir: &Path) -> std::io::Result<bool> {
-    match tokio::fs::remove_dir_all(dir).await {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
-    }
-}
-
-struct Job {
-    champion_id: i64,
-    champion_name: String,
-    locale: Option<String>,
-    recommended_dir: Option<PathBuf>,
-    patch: String,
-    archetypes: Vec<ArchetypeBuild>,
-    credentials: league_api::lockfile::Credentials,
-}
-
-/// The write that is due, if one is.
-///
-/// Guarded five ways: the setting is on, the LCU is reachable, the queue is Mayhem, we have
-/// not already written for this champion, and the build for it has arrived.
-fn pending_job(st: &super::EngineState) -> Option<Job> {
-    if !st.settings.manage_item_sets {
-        return None;
-    }
-    let credentials = st.client.credentials.clone()?;
-    let mayhem = st.client.queue.as_ref().is_some_and(|q| queues::is_mayhem_queue(q.id, Some(&q.description)));
-    if !mayhem {
-        return None;
-    }
-    let champion_id = st.client.locked_champion?;
-    if st.item_sets.written_for == Some(champion_id) {
-        return None;
-    }
-    // Wait for the champ select prefetch rather than starting a second download of the same thing.
-    let archetypes = st.champion.build_for(champion_id)?.archetypes.clone();
-    let patch = st.static_data.as_ref().map(|d| d.patch.clone()).unwrap_or_default();
-    let champion_name = st
-        .static_data
-        .as_ref()
-        .and_then(|d| d.champion_names.get(&champion_id).cloned())
-        .unwrap_or_else(|| champion_id.to_string());
-    let recommended_dir = st.client.install_dir.as_ref().map(|d| d.join("Config").join("Global").join("Recommended"));
-    Some(Job {
-        champion_id,
-        champion_name,
-        locale: st.client.locale.clone(),
-        recommended_dir,
-        patch,
-        archetypes,
-        credentials,
-    })
 }
 
 #[cfg(test)]

@@ -27,7 +27,7 @@ pub fn setup(app: &AppHandle, engine: &Arc<Engine>) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("ARAM Mayhem Tracker")
+        .tooltip("Reroll")
         .menu(&Menu::with_items(app, &[&open, &quit])?)
         // A left click opens the window; the menu is the right click's.
         .show_menu_on_left_click(false)

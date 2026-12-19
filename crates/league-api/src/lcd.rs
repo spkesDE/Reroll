@@ -39,6 +39,8 @@ impl ActivePlayer {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Player {
+    pub scores: Option<PlayerScores>,
+    pub items: Vec<PlayerItem>,
     pub champion_name: String,
     pub raw_champion_name: String,
     pub riot_id: String,
@@ -68,6 +70,20 @@ impl Player {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlayerScores {
+    pub kills: Option<i64>,
+    pub deaths: Option<i64>,
+    pub assists: Option<i64>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlayerItem {
+    #[serde(rename = "itemID")]
+    pub item_id: i64,
+    pub display_name: String,
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Event {
     #[serde(rename = "EventID")]
@@ -76,6 +92,8 @@ pub struct Event {
     pub name: String,
     #[serde(rename = "EventTime")]
     pub time: f64,
+    #[serde(rename = "Result")]
+    pub result: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
