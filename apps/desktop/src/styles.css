@@ -773,24 +773,24 @@ html[data-window="overlay"] body {
   color: #f3f6f7;
 }
 .ov-detail-card[data-pick-tier="S"] {
-  --pick-tier: #e9b471;
-  --pick-tier-bg: #473226;
+  --pick-tier: #f38383;
+  --pick-tier-bg: #49252d;
 }
 .ov-detail-card[data-pick-tier="A"] {
-  --pick-tier: #79e1ba;
-  --pick-tier-bg: #204337;
-}
-.ov-detail-card[data-pick-tier="B"] {
   --pick-tier: #84b5f7;
   --pick-tier-bg: #263c58;
 }
+.ov-detail-card[data-pick-tier="B"] {
+  --pick-tier: #e9c16f;
+  --pick-tier-bg: #423823;
+}
 .ov-detail-card[data-pick-tier="C"] {
-  --pick-tier: #b6a0d8;
-  --pick-tier-bg: #393048;
+  --pick-tier: #79e1ba;
+  --pick-tier-bg: #204337;
 }
 .ov-detail-card[data-pick-tier="D"] {
-  --pick-tier: #e89a9a;
-  --pick-tier-bg: #492e36;
+  --pick-tier: #a3aeb5;
+  --pick-tier-bg: #30383f;
 }
 .ov-popularity {
   display: flex;
