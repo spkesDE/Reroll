@@ -138,7 +138,9 @@ function toolbar(scene: Scene, simple: boolean, label: string) {
       window: label === "main" ? null : "main",
     }),
   );
-  document.body.append(bar);
+  // `&shot` leaves the scene links out, for README screenshots.
+  if (!new URLSearchParams(location.search).has("shot"))
+    document.body.append(bar);
 
   if (label === "overlay" && (scene === "augments" || scene === "anvil")) {
     for (let i = 0; i < 3; i++) {
