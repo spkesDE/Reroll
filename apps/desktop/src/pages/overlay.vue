@@ -86,36 +86,23 @@ watch(
         :key="`${slot.surface}-${slot.index}`"
         class="ov-champion"
         :class="slot.surface"
+        :data-tier="slot.stats?.tier"
+        :data-stale="s.champSelect.freshness === 'stale'"
+        :title="`${s.champSelect.source ?? 'Champion statistics'} ${s.champSelect.dataPatch}${s.champSelect.freshness === 'stale' ? ' (cached)' : ''}`"
         :style="{
-          left: `${slot.x * 100}%`,
-          top: `${slot.y * 100}%`,
-          width: `${slot.width * 100}%`,
-          height: `${slot.height * 100}%`,
+          left: `${(slot.x + slot.width / 2) * 100}%`,
+          top: `${(slot.y + (slot.surface === 'strip' ? 0 : slot.height / 2)) * 100}%`,
+          '--champion-slot-width': `${slot.width * 100}vw`,
         }"
       >
-        <span class="ov-tier" :data-tier="slot.stats?.tier">
-          {{ slot.stats?.tier ?? "—" }}
-        </span>
-        <span v-if="!s.options.simpleMode" class="ov-champ-data">
-          <strong>
-            {{
-              slot.stats?.winRate != null
-                ? slot.stats.winRate.toFixed(1) + "% WR"
-                : `#${slot.stats?.rank}`
-            }}
-          </strong>
-          <small>
-            <template v-if="slot.stats?.winRate != null">
-              #{{ slot.stats.rank }}
-              <template v-if="slot.stats.pickRate != null">
-                · {{ slot.stats.pickRate.toFixed(1) }}% PR
-              </template>
-              ·
-            </template>
-            {{ s.champSelect.source
-            }}{{ s.champSelect.freshness === "stale" ? " · cached" : "" }}
-          </small>
-        </span>
+        <span class="ov-tier">{{ slot.stats?.tier ?? "\u2014" }}</span>
+        <strong class="ov-champ-winrate" aria-label="Win rate">
+          {{
+            slot.stats?.winRate == null
+              ? "\u2014"
+              : `${slot.stats.winRate.toFixed(1)}%`
+          }}
+        </strong>
       </div>
     </template>
     <template v-if="s.overlay.target === 'game' && s.vision.available">

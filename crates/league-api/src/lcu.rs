@@ -392,14 +392,15 @@ impl ChampSelect {
     /// **From the phase, not from the screen.** `BAN_PICK` is the ~15-second window where the offer
     /// is shown; by `FINALIZATION` the cards are gone and only the strip remains. Verified against
     /// three dumps taken through one champ select: cards up at `BAN_PICK` with no champion assigned,
-    /// gone at `FINALIZATION` with one assigned.
+    /// gone at `FINALIZATION` with one assigned. The local champion can be assigned while the
+    /// phase and subset still describe the offer; the client already shows the skin screen then.
     ///
     /// The entrance animation is **not** waited out here. Doing that from the timer needs the phase's
     /// length, and `totalTimeInPhase` is not in the LCU specification at all — a wrong or absent
     /// total made the arithmetic say the phase had barely started for its whole duration, and no card
     /// block was ever drawn. The wait is now held by `ChampSelectState`, against its own clock.
     pub fn cards_up(&self) -> bool {
-        self.phase == "BAN_PICK" && !self.subset.is_empty()
+        self.phase == "BAN_PICK" && self.local_champion.is_none() && !self.subset.is_empty()
     }
 
     /// Can this champion be swapped to? Only the bench can; your own champion is already yours.
@@ -506,6 +507,11 @@ mod tests {
         assert!(cs.cards_up());
         cs.time_left_ms = 0;
         assert!(cs.cards_up());
+
+        // The player can choose before the phase changes; the previous offer is then gone.
+        cs.local_champion = Some(421);
+        assert!(!cs.cards_up());
+        cs.local_champion = None;
 
         // By finalisation the cards are gone, even though the subset endpoint still answers.
         cs.phase = "FINALIZATION".into();

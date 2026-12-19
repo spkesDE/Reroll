@@ -47,7 +47,7 @@ async function setChat(value: ChatStatus) {
           @update:model-value="save({ overlayEnabled: $event })"
         />
         <SettingToggle
-          label="Compact mode"
+          label="Compact augment overlay"
           :model-value="cfg.simpleMode"
           @update:model-value="
             save({

@@ -441,6 +441,13 @@ mod tests {
         rebuild(&mut st);
         assert_eq!(blocks(&st, champselect::Surface::PickCard).len(), 3, "the phase timer is not the gate");
 
+        // A pick may be confirmed before the phase changes. Hide the obsolete offer immediately.
+        st.champ_select.session.as_mut().unwrap().local_champion = Some(421);
+        rebuild(&mut st);
+        assert!(blocks(&st, champselect::Surface::PickCard).is_empty());
+        assert_eq!(st.snapshot().champ_select.card_count, 0);
+        assert_eq!(blocks(&st, champselect::Surface::Strip).len(), 3);
+
         // By finalisation the cards are gone, even though the subset endpoint still answers.
         st.champ_select.session.as_mut().unwrap().phase = "FINALIZATION".into();
         rebuild(&mut st);
@@ -510,7 +517,10 @@ mod tests {
     /// block — so the arithmetic is pinned rather than eyeballed.
     #[test]
     fn a_block_carries_that_champions_real_numbers_as_percentages() {
-        let st = champ_select_state(session(vec![Some(126)], vec![103], vec![112, 40], "BAN_PICK"));
+        let mut cs = session(vec![Some(126), None], vec![103], vec![112, 40], "BAN_PICK");
+        // The ally has chosen; the local player is still looking at the offer.
+        cs.local_champion = None;
+        let st = champ_select_state(cs);
 
         let ally = &blocks(&st, champselect::Surface::Ally)[0];
         let stats = ally.stats.as_ref().expect("126 is in the table");
