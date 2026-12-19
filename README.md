@@ -4,8 +4,6 @@ Reroll is a free, open-source Windows companion for **League of Legends ARAM: Ma
 
 ## Screenshots
 
-Taken from the browser-only demo mode (`pnpm --filter desktop dev`, then open `http://localhost:16050/?scene=items`), with sample data.
-
 <table>
   <tr>
     <th width="50%">Main window</th>
@@ -13,28 +11,25 @@ Taken from the browser-only demo mode (`pnpm --filter desktop dev`, then open `h
   </tr>
   <tr>
     <td valign="top" align="center">
-      <img src="docs/screenshots/main-window.png" alt="Main window: status, detected champion with a search to override it, overlay and app settings" width="300">
+      <img src="docs/screenshots/main-window.png" alt="Main window" width="300">
     </td>
     <td valign="top" align="center">
-      <img src="docs/screenshots/overlay-item-build.png" alt="Item build panel with the next core item, core path, boots, situational items and other paths" width="300">
+      <img src="docs/screenshots/overlay-item-build.png" alt="Item build panel" width="300">
       <br><br>
-      <img src="docs/screenshots/overlay-item-build-compact.png" alt="Compact item build: the core items as an icon strip" width="46">
-      <br><sub>Compact mode: the core items only</sub>
+      <img src="docs/screenshots/overlay-item-build-compact.png" alt="Compact item build" width="46">
     </td>
-  </tr>
-  <tr>
-    <td valign="top">Status, the detected champion with a search to pick another, and the overlay and app settings. Everything else is one click away.</td>
-    <td valign="top">Shown while you can shop (dead or in the first minute), or all match: your inventory against the champion's Mayhem build paths, with the next core item, and boots and situational items marked against the enemy's damage. Hold Alt + Caps Lock in game to drag it; the place is remembered.</td>
   </tr>
 </table>
 
-**Augment offer.** A compact header above each card: pick rank, share and picks from ARAMKit, a popularity tier and the offer's most-picked card.
+**Augment offer**
 
-<img src="docs/screenshots/overlay-augments.png" alt="Augment headers above three offered cards" width="800">
+<img src="docs/screenshots/overlay-augments.png" alt="Augment headers" width="800">
 
-**Stat anvil.** The hand-authored ranking of the offered shards for the champion's group.
+**Stat anvil**
 
-<img src="docs/screenshots/overlay-stat-anvil.png" alt="Stat anvil headers with their ranks" width="780">
+<img src="docs/screenshots/overlay-stat-anvil.png" alt="Stat anvil headers" width="780">
+
+<sub>Demo mode, sample data.</sub>
 
 ## Features
 
