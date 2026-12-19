@@ -84,10 +84,6 @@ Reroll uses local League Client endpoints and the documented Live Client Data in
 
 Data requests use a patch-aware local cache, with idle refresh and backoff. Reroll displays pick frequency and static category context for augments in accordance with Riot's published restrictions on augment win-rate displays. Choices remain with the player. A release to players requires registration and review by Riot and verification of provider permissions.
 
-## Releases
-
-GitHub Actions runs linting, formatting, Clippy and tests. The release workflow packages the Windows installer and a portable zip and creates a draft release with signed updater metadata, using the fork's own key and GitHub Releases feed. Installed copies check for signed releases, and installation is user-initiated. Portable copies open the release page.
-
 Local data lives under `%LOCALAPPDATA%\com.spkesde.reroll` or the portable copy's `data` directory. The old upstream application uses a different identifier. Legacy dataset folders are readable until replaced by a validated SQLite dataset.
 
 See the [technical roadmap](docs/roadmap.md), [provider investigation](docs/providers.md), and [architecture](docs/architecture.md) for details.
