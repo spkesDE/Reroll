@@ -85,6 +85,16 @@ pub fn popup_context_menu(window: &WebviewWindow) -> tauri::Result<()> {
     window.popup_menu(&Menu::with_items(window, &[&check, &quit])?)
 }
 
+/// Says in the tray icon's tooltip that an update is waiting: with the window hidden, the prompt in
+/// it cannot be seen.
+pub fn show_update_in_tray(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Err(e) = tray.set_tooltip(Some("Reroll · update available")) {
+            log::warn!("tray tooltip: {e}");
+        }
+    }
+}
+
 pub fn set_tray_visible(app: &AppHandle, visible: bool) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         if let Err(e) = tray.set_visible(visible) {

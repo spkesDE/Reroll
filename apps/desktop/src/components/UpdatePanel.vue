@@ -17,7 +17,8 @@ async function refreshStatistics() {
   <SectionCard title="Updates">
     <template v-if="cfg">
       <SettingToggle
-        label="Check app updates on startup"
+        label="Check for app updates automatically"
+        description="At start and every hour, not during a match."
         :model-value="cfg.checkUpdatesOnStartup"
         @update:model-value="save({ checkUpdatesOnStartup: $event })"
       />

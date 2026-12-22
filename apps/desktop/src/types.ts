@@ -408,7 +408,8 @@ export interface AppConfig {
   keepInTray: boolean;
   /** Launch at Windows sign-in, with the companion window out of the way. */
   startMinimized: boolean;
-  /** Ask GitHub Releases for a newer version when the app starts. Nothing installs without a click. */
+  /** Ask GitHub Releases for a newer version at start and every hour, except during a match.
+   *  Nothing installs without a click. */
   checkUpdatesOnStartup: boolean;
   /** Look for newer statistics every 24 hours. They are checked at every start regardless. */
   autoUpdateStatistics: boolean;

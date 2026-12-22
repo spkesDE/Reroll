@@ -6,7 +6,7 @@
 //! tampered installer nor an older genuine one can be slipped in.
 //!
 //! Nothing is installed without a click. The companion window asks for a check (or the app does at
-//! start, if the setting is on), shows what came back, and offers a download only when there is
+//! start and every so often, if the setting is on), shows what came back, and offers a download only when there is
 //! something newer. Installing runs the NSIS installer in passive mode, which closes the app, so it
 //! is never started on its own: it would end whatever the user was doing, a game included.
 //!
@@ -79,16 +79,7 @@ impl Updates {
         }
         self.set(UpdateStatus::Checking);
         let current = app.package_info().version.to_string();
-        let updater = if self.portable {
-            app.updater_builder().target(crate::portable::UPDATE_TARGET).build()
-        } else {
-            app.updater()
-        };
-        let result = match updater {
-            Ok(updater) => updater.check().await,
-            Err(e) => Err(e),
-        };
-        let status = match result {
+        let status = match self.ask(app).await {
             Ok(Some(update)) => {
                 let status = UpdateStatus::Available {
                     current,
@@ -117,6 +108,46 @@ impl Updates {
         };
         self.set(status.clone());
         status
+    }
+
+    /// The check nobody asked for. Only a found update changes anything: "up to date" or a dropped
+    /// connection must not replace what the companion window is showing. True for a version that was
+    /// not known before.
+    pub async fn check_quietly(&self, app: &AppHandle) -> bool {
+        let mut found = self.found.lock().await;
+        if matches!(self.status(), UpdateStatus::Downloading { .. } | UpdateStatus::Installing { .. }) {
+            return false;
+        }
+        match self.ask(app).await {
+            Ok(Some(update)) => {
+                let new = found.as_ref().is_none_or(|known| known.version != update.version);
+                if new {
+                    log::info!("update available: {}", update.version);
+                }
+                self.set(UpdateStatus::Available {
+                    current: app.package_info().version.to_string(),
+                    version: update.version.clone(),
+                    notes: update.body.clone().filter(|b| !b.trim().is_empty()),
+                });
+                *found = Some(update);
+                new
+            }
+            Ok(None) => false,
+            Err(e) => {
+                log::info!("background update check failed: {e}");
+                false
+            }
+        }
+    }
+
+    /// Asks the feed, under this copy's target.
+    async fn ask(&self, app: &AppHandle) -> Result<Option<Update>, Error> {
+        let updater = if self.portable {
+            app.updater_builder().target(crate::portable::UPDATE_TARGET).build()?
+        } else {
+            app.updater()?
+        };
+        updater.check().await
     }
 
     /// Downloads the update the last check found, verifies it and installs it, which closes the app:

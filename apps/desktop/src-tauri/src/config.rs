@@ -58,7 +58,8 @@ pub struct Settings {
     pub keep_in_tray: bool,
     /// Launch at Windows sign-in, with the companion window out of the way.
     pub start_minimized: bool,
-    /// Ask GitHub Releases for a newer version when the app starts. Nothing is installed
+    /// Ask GitHub Releases for a newer version at start and every hour after, except during a
+    /// match. (Named from when it was the start only; existing configs keep it.) Nothing is installed
     /// without a click either way.
     pub check_updates_on_startup: bool,
     /// Look for newer statistics every 24 hours while the app runs. They are checked at every start

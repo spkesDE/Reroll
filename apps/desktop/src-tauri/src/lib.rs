@@ -39,8 +39,12 @@ const PUBLISH_EVERY_WITH_CARDS: Duration = Duration::from_millis(100);
 /// An unchanged snapshot is still sent this often. The windows fetch one when they load, so this is
 /// only a floor under anything that could have missed an event.
 const PUBLISH_AT_LEAST_EVERY: Duration = Duration::from_secs(2);
-/// How long after start the update check waits, when the setting asks for one.
+/// How long after start the first update check waits, when the setting asks for checks.
 const UPDATE_CHECK_DELAY: Duration = Duration::from_secs(5);
+/// How often it is repeated while the app runs.
+const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How soon a check that a match held back is tried again.
+const UPDATE_CHECK_RETRY: Duration = Duration::from_secs(30);
 
 pub fn run() {
     tauri::Builder::default()
@@ -124,15 +128,25 @@ pub fn run() {
             augment_icons::spawn(engine.clone());
 
             let handle = app.handle().clone();
-            // The setting is read once, at start: that is the only moment it is about.
-            if engine.lock().settings.check_updates_on_startup {
+            engine::spawn_task(&engine, "the update check", {
                 let handle = handle.clone();
-                tauri::async_runtime::spawn(async move {
+                let engine = engine.clone();
+                async move {
                     // After the client connection and the game data, which matter more at start.
                     tokio::time::sleep(UPDATE_CHECK_DELAY).await;
-                    updates.check(&handle).await;
-                });
-            }
+                    loop {
+                        // Read every time, so the setting needs no restart.
+                        let (wanted, playing) = {
+                            let st = engine.lock();
+                            (st.settings.check_updates_on_startup, providers::busy(&st))
+                        };
+                        if wanted && !playing && updates.check_quietly(&handle).await {
+                            shell::show_update_in_tray(&handle);
+                        }
+                        tokio::time::sleep(if playing { UPDATE_CHECK_RETRY } else { UPDATE_CHECK_EVERY }).await;
+                    }
+                }
+            });
             shell::setup(&handle, &engine)?;
             overlay::setup(&handle);
 
