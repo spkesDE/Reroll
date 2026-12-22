@@ -1,6 +1,6 @@
 [package]
 name = "mayhem-desktop"
-version = "2.1.1"
+version = "2.1.2"
 description = "ARAM Mayhem Tracker: companion window and in-game overlay."
 edition.workspace = true
 rust-version.workspace = true
