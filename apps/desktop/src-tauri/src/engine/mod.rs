@@ -25,6 +25,7 @@ pub mod dataset;
 pub mod game;
 pub mod item_build;
 pub mod itemsets;
+pub mod match_prompt;
 pub mod rankings;
 pub mod snapshot;
 pub mod stats;

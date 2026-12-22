@@ -32,10 +32,12 @@ export function installDemo() {
   // `&move` stands in for holding Alt + Caps Lock: the panel can be dragged.
   const moving = params.has("move");
   let itemBuildPosition: [number, number] | null = null;
+  let selectedIds: number[] | null = null;
   const current = () => {
     const snap = snapshot(scene, { simple, tick });
     snap.options.itemBuildMoving = moving;
     snap.options.itemBuildPosition = itemBuildPosition;
+    if (selectedIds) snap.augments.selectedIds = selectedIds;
     snap.champion.overrideId = overrideId;
     snap.champion.championId = overrideId ?? snap.champion.detectedId;
     return snap;
@@ -81,6 +83,12 @@ export function installDemo() {
               `https://raw.communitydragon.org/16.24/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${id}.png`,
             ]),
           );
+        case "get_match_prompt":
+          return "Demo match prompt";
+        case "set_selected_augments":
+          selectedIds = args.ids as number[];
+          void emit("snapshot", current());
+          return null;
         case "set_item_build_position":
           itemBuildPosition =
             (args.position as [number, number] | null) ?? null;

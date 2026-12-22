@@ -72,6 +72,7 @@ pub fn run() {
             providers::export_build,
             history::get_history,
             commands::set_selected_augments,
+            commands::get_match_prompt,
             commands::set_champion_override,
             commands::get_champions,
             commands::set_item_build_position,

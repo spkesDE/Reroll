@@ -76,6 +76,8 @@ function range(key: "overlayOpacity" | "overlayScale", e: Event) {
     <ChampionOverride />
   </section>
 
+  <MatchPrompt v-if="s?.game?.isMayhem" />
+
   <template v-if="cfg">
     <section class="card compact-section">
       <h2 class="section-label">Overlay</h2>

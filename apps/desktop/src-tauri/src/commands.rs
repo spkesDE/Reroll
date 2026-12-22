@@ -215,6 +215,12 @@ pub fn set_selected_augments(engine: Shared<'_>, mut ids: Vec<i64>) -> Result<()
     Ok(())
 }
 
+/// The running match as a question for an AI assistant, for the companion window to copy.
+#[tauri::command]
+pub fn get_match_prompt(engine: Shared<'_>) -> Result<String, String> {
+    crate::engine::match_prompt::build(&engine.lock())
+}
+
 /// The chat status the client reports now, for the companion window's radio buttons. `None` when
 /// the client is closed, the read fails, or the status is one the buttons do not offer.
 #[tauri::command]

@@ -30,6 +30,8 @@ The item build panel reads only local inputs during play: the locked champion's 
 
 The panel appears over the game only while the player is dead or in the opening seconds, the times items can be bought, and it can be turned off in settings. Any visible overlay makes Windows compose the borderless game with the desktop, so it is hidden the rest of the match.
 
+The match prompt is text for the clipboard, built locally when the player clicks *Copy match for AI*. It holds the local player's champion, level, gold, K/D/A, items and confirmed augments, and only the champion names of teammates and enemies: no Riot IDs, no other player's items, and no win rates. Reroll does not send it anywhere. Augments seen but not confirmed are not listed as taken.
+
 ## Riot policy
 
 Riot describes the LCU as a local, unsupported API requiring disclosure at registration; the Live Client Data API is documented. Product registration and review apply to free apps too. The published League policy prohibits augment win-rate displays across sites, apps, and overlays; Reroll omits both those rates and their derived ratings from the frontend. The local OCR and player-confirmed selection notebook supply static category context. No automated choice or private match data transfer occurs.

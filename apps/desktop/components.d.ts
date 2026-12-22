@@ -11,10 +11,12 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AugmentNotebook: typeof import('./src/components/AugmentNotebook.vue')['default']
     AugmentOverlayCard: typeof import('./src/components/AugmentOverlayCard.vue')['default']
     ChampionOverride: typeof import('./src/components/ChampionOverride.vue')['default']
     ItemBuildPanel: typeof import('./src/components/ItemBuildPanel.vue')['default']
     ItemTile: typeof import('./src/components/ItemTile.vue')['default']
+    MatchPrompt: typeof import('./src/components/MatchPrompt.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SectionCard: typeof import('./src/components/SectionCard.vue')['default']
