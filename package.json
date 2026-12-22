@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "pnpm --filter desktop tauri dev",
     "build": "pnpm --filter desktop tauri build",
+    "build:local": "pnpm --filter desktop tauri build --no-bundle -- --profile local",
     "typecheck": "pnpm --filter desktop typecheck",
     "test:rust": "cargo test",
     "bump": "node scripts/bump.mjs",

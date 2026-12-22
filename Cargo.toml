@@ -57,7 +57,22 @@ opt-level = 2
 [profile.dev.package.mayhem-core]
 opt-level = 2
 
+# Optimising the app crate as one unit, and the whole program again at link time, took most of a
+# release build and gained nothing measurable. One unit does matter in the crates that do the work:
+# split up, the card scan that runs all game takes 2.6 times as long
+# (crates/mayhem-vision/tests/scan_cost_measure.rs). The dependencies come from the cache in CI.
 [profile.release]
-lto = "thin"
-codegen-units = 1
+lto = "off"
 strip = true
+[profile.release.package."*"]
+codegen-units = 1
+[profile.release.package.mayhem-vision]
+codegen-units = 1
+[profile.release.package.mayhem-core]
+codegen-units = 1
+
+# `pnpm build:local`: the release build, but incremental, for a runnable copy to try out on this
+# machine, in target/local. Never shipped.
+[profile.local]
+inherits = "release"
+incremental = true

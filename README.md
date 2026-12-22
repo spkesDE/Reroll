@@ -66,6 +66,12 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
+For an optimized copy to try out, rebuilt incrementally (`target/local/reroll.exe`):
+
+```powershell
+pnpm build:local
+```
+
 For checks:
 
 ```powershell
