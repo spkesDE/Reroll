@@ -34,6 +34,7 @@ export function installDemo() {
   const moving = params.has("move");
   let itemBuildPosition: [number, number] | null = null;
   let selectedIds: number[] | null = null;
+  let chosenBuild: string | null = null;
   // `&update` finds an app update; installing it runs to the end, then fails.
   let update: UpdateStatus = params.has("update")
     ? { state: "available", current: "2.0.3", version: "2.1.0", notes: null }
@@ -42,6 +43,8 @@ export function installDemo() {
     const snap = snapshot(scene, { simple, tick });
     snap.options.itemBuildMoving = moving;
     snap.options.itemBuildPosition = itemBuildPosition;
+    if (snap.itemBuild && chosenBuild)
+      Object.assign(snap.itemBuild, { selected: chosenBuild, chosen: true });
     if (selectedIds) snap.augments.selectedIds = selectedIds;
     snap.champion.overrideId = overrideId;
     snap.champion.championId = overrideId ?? snap.champion.detectedId;
@@ -125,6 +128,13 @@ export function installDemo() {
           itemBuildPosition =
             (args.position as [number, number] | null) ?? null;
           void emit("snapshot", current());
+          return null;
+        case "choose_item_build":
+          chosenBuild = (args.key as string | null) ?? null;
+          void emit("snapshot", current());
+          return null;
+        case "save_settings":
+          Object.assign(DEMO_CONFIG, args.settings);
           return null;
         case "set_champion_override":
           overrideId = (args.championId as number | null) ?? null;

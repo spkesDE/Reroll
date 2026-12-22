@@ -41,7 +41,7 @@ Reroll is a free, open-source Windows companion for **League of Legends ARAM: Ma
 - Recognizes augment and Stat Anvil cards locally using the upstream PaddleOCR-based vision pipeline.
 - Displays mode-specific champion ranks, full-width augment headers with localized icons, champion-specific pick share, full-catalogue popularity rank, color-coded selection-frequency tiers and sample sizes, plus static augment categories. A notebook lets you confirm selections and highlights shared categories on later offers.
 - Presents Mayhem build archetypes, core and situational items, and enemy damage context from cached champion profiles. Item sets can be exported for manual import in League.
-- Shows an in-game item build panel while you can shop, or all match: the next core item for your inventory, boots and situational items against the enemy's damage, and the other build paths as choices. A compact mode shows only the core items as an icon strip, and Alt + Caps Lock lets you drag it.
+- Shows an in-game item build panel while you can shop, or all match: the next core item for your inventory, boots and situational items against the enemy's damage, and the other build paths as choices, which you switch with a click while holding Alt + Caps Lock. A compact mode shows only the core items as an icon strip, and Alt + Caps Lock lets you drag it.
 - Copies the running match as a ready-made question for an AI assistant: your champion, items and confirmed augments, plus the champions on both teams. No player names, and nothing is sent anywhere: the text only goes to your clipboard.
 - A compact main window with the connection and game status, the detected champion with a searchable override for every champion of the patch, and the overlay and app settings.
 - Records observed Mayhem matches, K/D/A and known outcomes to local SQLite. The recorder can only track matches while Reroll is running.
@@ -52,10 +52,10 @@ Reroll is a free, open-source Windows companion for **League of Legends ARAM: Ma
 | Source | Available data |
 | --- | --- |
 | ARAMKit, via the upstream normalized dataset service | Mayhem champion statistics, augment pick frequency, item builds and hand-authored anvil ranks |
-| OP.GG public Mayhem pages | Mayhem champion tier/rank and published core item paths. Rates and balance modifiers are displayed only when explicitly available. |
+| OP.GG public Mayhem pages | Mayhem champion tier/rank, augment pick shares and published core item paths. Rates and balance modifiers are displayed only when explicitly available. |
 | CommunityDragon | Patch-specific, localized champion/item/augment metadata and categories |
 
-Automatic selection prefers a current ARAMKit table and falls back to the same-mode OP.GG table and cached data. ARAMKit-specific features require its dataset. Classic-ish augment recognition continues to use its distinct CommunityDragon pool. Mode-specific statistics are unavailable when a matching dataset is absent. Standard ARAM statistics and records are outside Reroll's scope.
+Champion tiers, augments and item builds each have their own source in settings. Automatic selection prefers a current ARAMKit table and falls back to the same-mode OP.GG table and cached data. ARAMKit-specific features require its dataset. Classic-ish augment recognition continues to use its distinct CommunityDragon pool. Mode-specific statistics are unavailable when a matching dataset is absent. Standard ARAM statistics and records are outside Reroll's scope.
 
 ## Installation and development
 

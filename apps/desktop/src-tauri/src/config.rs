@@ -23,6 +23,8 @@ use mayhem_vision::matcher::MatcherConfig;
 use mayhem_vision::reroll::RerollDetectorConfig;
 use serde::{Deserialize, Serialize};
 
+use crate::providers::ProviderSelection;
+
 /// The settings the companion window edits. Persisted in `config.json`; mirrored in `src/types.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -69,7 +71,12 @@ pub struct Settings {
     pub overlay_scale: f32,
     pub overlay_offset_y: i32,
     pub overlay_offset_x: i32,
-    pub stats_provider: crate::providers::ProviderSelection,
+    /// Where champion tiers come from.
+    pub stats_provider: ProviderSelection,
+    /// Where the augment pick frequencies come from.
+    pub augment_source: ProviderSelection,
+    /// Where the item build paths come from. Automatic offers every provider's.
+    pub build_source: ProviderSelection,
 }
 
 impl Default for Settings {
@@ -93,6 +100,8 @@ impl Default for Settings {
             overlay_offset_y: 0,
             overlay_offset_x: 0,
             stats_provider: Default::default(),
+            augment_source: Default::default(),
+            build_source: Default::default(),
         }
     }
 }
@@ -104,13 +113,43 @@ impl Settings {
     /// here, and gone from the file the next time a setting is saved.
     pub fn load(path: &Path) -> Self {
         match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            Ok(bytes) => Self::parse(&bytes).unwrap_or_else(|e| {
                 log::warn!("config at {} is invalid ({e}); keeping it as .bad and using defaults", path.display());
                 let _ = std::fs::rename(path, path.with_extension("json.bad"));
                 Self::default()
             }),
             Err(_) => Self::default(),
         }
+    }
+
+    /// One source used to cover everything. A file from then has no separate ones, and they start as
+    /// what was chosen, so nobody who turned a provider off is asked to do it again.
+    fn parse(bytes: &[u8]) -> serde_json::Result<Self> {
+        let value: serde_json::Value = serde_json::from_slice(bytes)?;
+        let has = |key: &str| value.get(key).is_some();
+        let (augments, builds) = (has("augmentSource"), has("buildSource"));
+        let mut settings: Self = serde_json::from_value(value)?;
+        if !augments {
+            settings.augment_source = settings.stats_provider;
+        }
+        if !builds {
+            settings.build_source = settings.stats_provider;
+        }
+        Ok(settings)
+    }
+
+    fn sources(&self) -> [ProviderSelection; 3] {
+        [self.stats_provider, self.augment_source, self.build_source]
+    }
+
+    /// Does anything read ARAMKit's dataset?
+    pub fn uses_aramkit(&self) -> bool {
+        self.sources().iter().any(|s| s.allows_mayhem())
+    }
+
+    /// Does anything read OP.GG's pages?
+    pub fn uses_opgg(&self) -> bool {
+        self.sources().iter().any(|s| s.allows_opgg())
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -235,8 +274,10 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "augmentSource",
                 "autoAccept",
                 "autoUpdateStatistics",
+                "buildSource",
                 "checkUpdatesOnStartup",
                 "itemBuildAlways",
                 "itemBuildCompact",
@@ -258,6 +299,18 @@ mod tests {
         );
         assert_eq!(Settings::load(&path), settings);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_single_source_of_an_older_config_carries_over_to_every_kind() {
+        let old = Settings::parse(br#"{ "statsProvider": "opgg" }"#).unwrap();
+        assert_eq!(old.sources(), [ProviderSelection::Opgg; 3]);
+        assert!(old.uses_opgg() && !old.uses_aramkit());
+
+        let new = Settings::parse(br#"{ "statsProvider": "opgg", "augmentSource": "aramkit", "buildSource": "auto" }"#);
+        let new = new.unwrap();
+        assert_eq!(new.sources(), [ProviderSelection::Opgg, ProviderSelection::Aramkit, ProviderSelection::Auto]);
+        assert!(new.uses_aramkit());
     }
 
     #[test]

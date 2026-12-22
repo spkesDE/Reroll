@@ -9,6 +9,7 @@ use std::{collections::HashMap, sync::Arc};
 
 mod cache;
 pub mod opgg;
+pub mod opgg_champion;
 pub use cache::{database_path, open_database, unix_now};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -26,6 +27,20 @@ impl ProviderSelection {
     }
     pub fn allows_mayhem(self) -> bool {
         matches!(self, Self::Auto | Self::Aramkit)
+    }
+}
+/// The provider whose augment numbers are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AugmentProvider {
+    Aramkit,
+    Opgg,
+}
+impl AugmentProvider {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Aramkit => "ARAMKit",
+            Self::Opgg => "OP.GG",
+        }
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,17 +97,19 @@ pub fn rankings_for(st: &EngineState, mode: GameMode) -> Option<&Rankings> {
         }
     }
 }
-pub fn mayhem_data_allowed(st: &EngineState) -> bool {
-    st.settings.stats_provider.allows_mayhem()
-        && (selected_mode(st) == GameMode::Mayhem
-            || st.client.queue.is_none()
-                && st.game.as_ref().is_some_and(|g| g.data.game_data.game_mode.eq_ignore_ascii_case("KIWI")))
+/// Is this the mode the providers' Mayhem numbers are about? Not the Classic-ish variant.
+pub fn in_mayhem(st: &EngineState) -> bool {
+    selected_mode(st) == GameMode::Mayhem
 }
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ProviderStatus {
     pub opgg: String,
     pub aramkit: String,
     pub mayhem: String,
+    /// Where the augment numbers of the current champion come from.
+    pub augments: String,
+    /// Where its item build paths come from.
+    pub builds: String,
     pub metadata: String,
 }
 pub fn status(st: &EngineState) -> ProviderStatus {
@@ -109,9 +126,19 @@ pub fn status(st: &EngineState) -> ProviderStatus {
         }
     };
     ProviderStatus {
-        opgg: if st.settings.stats_provider.allows_opgg() { summary(&st.opgg_rankings) } else { "Disabled".into() },
-        aramkit: if st.settings.stats_provider.allows_mayhem() { summary(&st.rankings) } else { "Disabled".into() },
+        opgg: if st.settings.uses_opgg() { summary(&st.opgg_rankings) } else { "Disabled".into() },
+        aramkit: if st.settings.uses_aramkit() { summary(&st.rankings) } else { "Disabled".into() },
         mayhem: rankings_for(st, GameMode::Mayhem).map(summary).unwrap_or_else(|| "Disabled".into()),
+        augments: match st.augment_source() {
+            _ if st.settings.augment_source == ProviderSelection::Communitydragon => "Disabled".into(),
+            Some(source) => source.label().into(),
+            None => "No champion data yet".into(),
+        },
+        builds: match st.build_sources() {
+            _ if st.settings.build_source == ProviderSelection::Communitydragon => "Disabled".into(),
+            sources if sources.is_empty() => "No champion data yet".into(),
+            sources => sources.join(" + "),
+        },
         metadata: st
             .static_data
             .as_ref()
@@ -184,7 +211,7 @@ pub struct BuildView {
 pub async fn get_build(engine: tauri::State<'_, Arc<Engine>>, champion_id: i64) -> Result<Option<BuildView>, String> {
     let (dataset, items, categories, stale) = {
         let st = engine.lock();
-        if !st.settings.stats_provider.allows_mayhem() {
+        if !st.settings.build_source.allows_mayhem() {
             return Ok(None);
         }
         let Some(dataset) = st.dataset.current.clone() else { return Ok(None) };
@@ -222,7 +249,7 @@ pub async fn get_build(engine: tauri::State<'_, Arc<Engine>>, champion_id: i64) 
 pub async fn export_build(engine: tauri::State<'_, Arc<Engine>>, champion_id: i64) -> Result<String, String> {
     let (dataset, champion, locale, dir) = {
         let st = engine.lock();
-        if !st.settings.stats_provider.allows_mayhem() {
+        if !st.settings.build_source.allows_mayhem() {
             return Err("ARAMKit is disabled".into());
         }
         let dataset = st.dataset.current.clone().ok_or("Mayhem dataset unavailable")?;

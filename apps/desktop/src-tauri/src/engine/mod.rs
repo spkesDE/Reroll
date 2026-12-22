@@ -138,6 +138,8 @@ pub struct EngineState {
     pub selected_augment_ids: Vec<i64>,
     /// A champion chosen by hand over the detected one, until the game ends.
     pub champion_override: Option<i64>,
+    /// The build path chosen by hand, `(champion, option key)`, until the game ends.
+    pub chosen_build: Option<(i64, String)>,
     /// Alt + Caps Lock is held over the game: the item build panel is shown and can be dragged.
     /// Set by the overlay placement loop.
     pub item_build_moving: bool,
@@ -160,6 +162,8 @@ pub struct EngineState {
     pub rankings: rankings::Rankings,
     pub opgg_rankings: rankings::Rankings,
     pub opgg_update_requested: bool,
+    /// OP.GG's core paths and augment pick shares for the current champion.
+    pub opgg_champion: crate::providers::opgg_champion::OpggChampion,
     pub item_names: std::collections::HashMap<i64, String>,
     pub item_categories: std::collections::HashMap<i64, Vec<String>>,
     /// Patch-pinned CommunityDragon icon URLs by item ID, for the idle-time icon cache.
@@ -244,14 +248,16 @@ impl EngineState {
     /// champion's build has been read from the dataset.
     pub fn item_build_view(&self) -> Option<item_build::ItemBuildView> {
         let game = self.game.as_ref().filter(|g| g.is_mayhem)?;
-        if !crate::providers::mayhem_data_allowed(self) {
+        if !crate::providers::in_mayhem(self) {
             return None;
         }
         let champion_id = champion::wanted_champion(self)?;
-        let build = self.champion.build_for(champion_id)?;
-        if build.archetypes.is_empty() {
-            return None;
-        }
+        let (aramkit, opgg) = (self.aramkit_build(champion_id), self.opgg_cores(champion_id));
+        let origin = |source: &str, patch: &str| item_build::Origin {
+            source: format!("{source} · Mayhem"),
+            patch: patch.to_owned(),
+            stale: self.static_data.as_ref().is_some_and(|d| d.patch != patch),
+        };
         let me = game.data.me();
         let owned: Vec<i64> = me.map(|p| p.items.iter().map(|i| i.item_id).collect()).unwrap_or_default();
         let tags: std::collections::HashSet<String> = self
@@ -267,27 +273,97 @@ impl EngineState {
             })
             .flat_map(|a| a.tags.iter().cloned())
             .collect();
-        let options = item_build::recommend(&item_build::Inputs {
-            archetypes: &build.archetypes,
-            owned: &owned,
-            augment_tags: &tags,
-            enemy_damage: self.anvils.enemy_damage.as_ref().map(|d| d.split),
-            names: &self.item_names,
-            categories: &self.item_categories,
-        });
+        let mut options = Vec::new();
+        if let Some(build) = aramkit {
+            options = item_build::recommend(&item_build::Inputs {
+                archetypes: &build.archetypes,
+                origin: origin("ARAMKit", &build.patch),
+                owned: &owned,
+                augment_tags: &tags,
+                enemy_damage: self.anvils.enemy_damage.as_ref().map(|d| d.split),
+                names: &self.item_names,
+                categories: &self.item_categories,
+            });
+        }
+        if let Some(cores) = opgg {
+            let origin = origin("OP.GG", &self.opgg_champion.patch);
+            item_build::add_published(&mut options, cores, &origin, "OP.GG", &owned, &self.item_names);
+        }
+        item_build::order(&mut options);
+        let chosen = self
+            .chosen_build
+            .as_ref()
+            .filter(|(id, key)| *id == champion_id && options.iter().any(|o| o.key == *key))
+            .map(|(_, key)| key.clone());
+        let selected = chosen.clone().or_else(|| options.first().map(|o| o.key.clone()))?;
         let is_dead = me.is_some_and(|p| p.is_dead);
         let shopping = is_dead || game.last_game_time < item_build::OPENING_SHOP_SECONDS;
         Some(item_build::ItemBuildView {
             champion_id,
-            source: "ARAMKit · Mayhem".into(),
-            patch: build.patch.clone(),
-            stale: self.static_data.as_ref().is_some_and(|d| d.patch != build.patch),
             show_in_overlay: self.settings.item_build_overlay
                 && (shopping || self.settings.item_build_always || self.item_build_moving),
             is_dead,
             respawn_timer: me.map_or(0.0, |p| p.respawn_timer),
             options,
+            selected,
+            chosen: chosen.is_some(),
         })
+    }
+
+    /// ARAMKit's paths for this champion, when the build source includes it and it has any.
+    fn aramkit_build(&self, champion_id: i64) -> Option<&aramkit_client::BuildResponse> {
+        self.champion
+            .build_for(champion_id)
+            .filter(|b| self.settings.build_source.allows_mayhem() && !b.archetypes.is_empty())
+    }
+
+    /// OP.GG's core paths for this champion, when the build source includes it and they are cached.
+    pub fn opgg_cores(&self, champion_id: i64) -> Option<&[Vec<i64>]> {
+        self.opgg_champion.cores_for(champion_id).filter(|_| self.settings.build_source.allows_opgg())
+    }
+
+    /// The providers with build paths for the current champion.
+    pub fn build_sources(&self) -> Vec<&'static str> {
+        let Some(id) = champion::wanted_champion(self) else { return Vec::new() };
+        let aramkit = self.aramkit_build(id).map(|_| "ARAMKit");
+        aramkit.into_iter().chain(self.opgg_cores(id).map(|_| "OP.GG")).collect()
+    }
+
+    /// The provider whose augment numbers apply to the current champion: only one with data for the
+    /// game's patch. Automatic prefers ARAMKit, which publishes sample counts as well.
+    pub fn augment_source(&self) -> Option<crate::providers::AugmentProvider> {
+        use crate::providers::AugmentProvider;
+        let id = champion::wanted_champion(self)?;
+        let current = |patch: &str| self.static_data.as_ref().is_some_and(|d| d.patch == patch);
+        let source = self.settings.augment_source;
+        if source.allows_mayhem()
+            && self.champion.champion_id == Some(id)
+            && !self.champion.popularity.is_empty()
+            && self.dataset.manifest().is_some_and(|m| current(&m.patch))
+        {
+            Some(AugmentProvider::Aramkit)
+        } else if source.allows_opgg()
+            && self.opgg_champion.popularity_for(id).is_some()
+            && current(&self.opgg_champion.patch)
+        {
+            Some(AugmentProvider::Opgg)
+        } else {
+            None
+        }
+    }
+
+    /// Makes one of the offered paths the main one, or with `None` leaves it to the automatic order.
+    pub fn choose_item_build(&mut self, key: Option<String>) -> Result<(), String> {
+        let Some(key) = key else {
+            self.chosen_build = None;
+            return Ok(());
+        };
+        let view = self.item_build_view().ok_or("No item build for this match")?;
+        if !view.options.iter().any(|o| o.key == key) {
+            return Err("This build is not offered".into());
+        }
+        self.chosen_build = Some((view.champion_id, key));
+        Ok(())
     }
 
     /// Has the overlay anything to draw on its host? In game the window is shown only when it has.
@@ -338,6 +414,10 @@ impl EngineState {
         ));
         self.static_data = Some(Arc::new(data));
         self.static_error = None;
+    }
+
+    fn champion_popularity_from_opgg(&self) -> Option<&std::collections::HashMap<i64, snapshot::AugmentPopularity>> {
+        self.opgg_champion.popularity_for(champion::wanted_champion(self)?)
     }
 
     fn card(&self, id: i64) -> AugmentCard {
@@ -436,9 +516,13 @@ impl EngineState {
             _ => AugmentsView { ocr_blocker: self.ocr_blocker(), card_anchors, ..Default::default() },
         };
 
-        let allowed = crate::providers::mayhem_data_allowed(self)
+        let in_mayhem = crate::providers::in_mayhem(self);
+        let allowed = in_mayhem
+            && self.settings.augment_source.allows_mayhem()
             && self.dataset.manifest().is_some_and(|m| self.static_data.as_ref().is_some_and(|d| d.patch == m.patch));
-        let stats = StatsView {
+        let source = self.augment_source().filter(|_| in_mayhem);
+        let mut stats = StatsView {
+            source: source.map(|s| s.label()),
             offer: self
                 .stats
                 .offer
@@ -453,6 +537,12 @@ impl EngineState {
             error: self.stats.error.clone(),
             champion_unknown: self.stats.champion_unknown,
         };
+        if source == Some(crate::providers::AugmentProvider::Opgg) {
+            let popularity = self.champion_popularity_from_opgg();
+            let ids: Vec<i64> = open_offer.map(|o| o.slots.iter().flatten().copied().collect()).unwrap_or_default();
+            stats.offer = popularity.filter(|_| !ids.is_empty()).map(|p| ReferenceRows::from_popularity(&ids, p));
+            stats.error = None;
+        }
 
         let champ_select = {
             let rankings = crate::providers::rankings_for(self, crate::providers::selected_mode(self));

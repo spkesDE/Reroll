@@ -2,6 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ItemBuildView } from "../types";
 import type { Ref } from "vue";
 
+/** At most this many icons per request; mirrors `augment_icons::MAX_ITEM_IDS`. */
+const MAX_ITEMS = 128;
+
 /** Every item a build view mentions, once, in its order. */
 export function buildItemIds(view: ItemBuildView | null | undefined): number[] {
   const ids = new Set<number>();
@@ -25,15 +28,13 @@ export function buildItemIds(view: ItemBuildView | null | undefined): number[] {
  */
 export function useItemIcons(view: Ref<ItemBuildView | null | undefined>) {
   const icons = shallowRef<Record<string, string>>({});
-  const key = computed(
-    () => `${view.value?.patch ?? ""}:${buildItemIds(view.value).join(",")}`,
-  );
+  const key = computed(() => buildItemIds(view.value).join(","));
   let request = 0;
   watch(
     key,
     async () => {
       const id = ++request;
-      const ids = buildItemIds(view.value).slice(0, 64);
+      const ids = buildItemIds(view.value).slice(0, MAX_ITEMS);
       if (!ids.length) {
         icons.value = {};
         return;
@@ -56,7 +57,7 @@ export function useItemIcons(view: Ref<ItemBuildView | null | undefined>) {
     if (ids.length && ids.some((i) => !icons.value[String(i)])) {
       const id = ++request;
       invoke<Record<string, string>>("get_item_icons", {
-        ids: ids.slice(0, 64),
+        ids: ids.slice(0, MAX_ITEMS),
       })
         .then((result) => {
           if (id === request) icons.value = result;

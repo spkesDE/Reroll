@@ -107,6 +107,13 @@ const live = computed(() =>
     : null,
 );
 const liveIcons = useItemIcons(live);
+async function chooseBuild(key: string | null) {
+  try {
+    await invoke("choose_item_build", { key });
+  } catch (e) {
+    error.value = String(e);
+  }
+}
 function categoryFit(key: string) {
   return (live.value?.options.find((o) => o.key === key)?.fit ?? []).join(
     " · ",
@@ -213,13 +220,15 @@ function situational(a: NonNullable<BuildView>["archetypes"][number]) {
   <SectionCard
     v-if="live"
     title="Recommended next items"
-    subtitle="Your inventory against this champion's Mayhem build paths. Shown over the game while you are dead."
+    subtitle="Your inventory against this champion's Mayhem build paths. Shown over the game while you are dead. The path you pick here is the one shown there."
   >
     <div class="ov-embedded">
       <ItemBuildPanel
         :build="live"
         :icons="liveIcons"
         :game-time="s?.game?.gameTime ?? 0"
+        selectable
+        @choose="chooseBuild"
       />
     </div>
   </SectionCard>

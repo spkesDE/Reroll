@@ -183,26 +183,32 @@ fn overall_popularity(pools: &HashMap<(Rarity, u8), PoolResponse>) -> HashMap<i6
     }
 
     let total = counts.len();
-    let mut observed: Vec<_> = counts
+    let observed: Vec<_> = counts
         .into_iter()
         .map(|(id, count)| {
             let samples = if count.all > 0 { count.all } else { count.stages.iter().sum() };
-            (id, samples)
+            (id, samples as f64, Some(samples))
         })
-        .filter(|&(_, samples)| samples > 0)
+        .filter(|&(_, samples, _)| samples > 0.0)
         .collect();
-    observed.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    rank_popularity(total, observed)
+}
+
+/// Ranks and tiers from how often each augment was picked: `(id, picks or share, sample count)`, the
+/// last only where the provider publishes it. `total` is the size of the provider's catalogue.
+pub fn rank_popularity(total: usize, mut observed: Vec<(i64, f64, Option<i64>)>) -> HashMap<i64, AugmentPopularity> {
+    observed.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let ranked = observed.len();
-    let selections: f64 = observed.iter().map(|&(_, samples)| samples as f64).sum();
+    let selections: f64 = observed.iter().map(|&(_, picks, _)| picks).sum();
     let mut rank = 0;
     let mut previous = None;
     observed
         .into_iter()
         .enumerate()
-        .map(|(index, (id, samples))| {
-            if previous != Some(samples) {
+        .map(|(index, (id, picks, sample_count))| {
+            if previous != Some(picks) {
                 rank = index + 1;
-                previous = Some(samples);
+                previous = Some(picks);
             }
             let percentile = (rank - 1) as f64 / ranked as f64;
             let tier = match percentile {
@@ -219,9 +225,9 @@ fn overall_popularity(pools: &HashMap<(Rarity, u8), PoolResponse>) -> HashMap<i6
                     total,
                     ranked,
                     tier,
-                    sample_count: samples,
-                    pick_share: samples as f64 / selections,
-                    low_sample: samples < 200,
+                    sample_count,
+                    pick_share: picks / selections,
+                    low_sample: sample_count.is_some_and(|n| n < 200),
                 },
             )
         })
@@ -310,10 +316,10 @@ mod popularity_tests {
         assert_eq!(result.len(), 4);
         let best = result[&1];
         assert_eq!((best.rank, best.total, best.ranked), (1, 6, 4));
-        assert_eq!(best.sample_count, 1000);
+        assert_eq!(best.sample_count, Some(1000));
         assert_eq!(best.tier, PopularityTier::S);
         assert!((best.pick_share - 1000.0 / 2420.0).abs() < 1e-10);
-        assert_eq!(result[&2].sample_count, 700);
+        assert_eq!(result[&2].sample_count, Some(700));
         assert_eq!(result[&2].rank, 2);
         assert_eq!(result[&3].rank, 2);
         assert_eq!(result[&4].rank, 4);

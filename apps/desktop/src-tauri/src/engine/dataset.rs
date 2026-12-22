@@ -95,7 +95,7 @@ async fn run(engine: Arc<Engine>) {
                 st.dataset.update_requested,
                 st.settings.auto_update_statistics,
                 st.dataset.current.is_some(),
-                !crate::providers::busy(&st) && st.settings.stats_provider.allows_mayhem(),
+                !crate::providers::busy(&st) && st.settings.uses_aramkit(),
             )
         };
         let now = Instant::now();

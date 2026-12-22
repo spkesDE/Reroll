@@ -1,6 +1,6 @@
 //! OP.GG adapter for the public Mayhem pages and their patch-scoped local cache.
 use super::{busy, database_path, open_database, unix_now};
-use crate::engine::{self, rankings::Rankings, Engine};
+use crate::engine::{self, rankings::Rankings, snapshot::AugmentPopularity, Engine, EngineState};
 use aramkit_client::{ChampionRanking, ChampionsResponse, Freshness};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,8 @@ use std::{
 const OPGG_URL: &str = "https://op.gg/lol/modes/aram-mayhem";
 const UPDATE_EVERY: Duration = Duration::from_secs(24 * 3600);
 const RETRY_EVERY: Duration = Duration::from_secs(60 * 60);
+/// The least time between two champion pages.
+const PAGE_GAP: Duration = Duration::from_secs(5);
 fn load_cache(path: &Path) -> Result<Option<(ChampionsResponse, u64)>, String> {
     let db = open_database(path)?;
     let row:Option<(String,u64)>=db.query_row("SELECT payload,checked_at FROM provider_cache WHERE provider='opgg' AND mode='mayhem' ORDER BY checked_at DESC LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|e|e.to_string())?;
@@ -147,7 +149,7 @@ async fn run(engine: Arc<Engine>) {
         let (allowed, automatic, manual, patch_changed) = {
             let st = engine.lock();
             (
-                st.settings.stats_provider.allows_opgg() && !busy(&st),
+                st.settings.uses_opgg() && !busy(&st),
                 st.settings.auto_update_statistics,
                 st.opgg_update_requested,
                 st.static_data
@@ -224,14 +226,19 @@ struct OpggBuild {
     win_rate: Option<f64>,
     sample_count: Option<u64>,
 }
-fn parse_opgg_guide(html: &str, slug: &str, patch: &str) -> Result<OpggGuide, String> {
-    let mode_marker = format!(r#"<link rel="canonical" href="{OPGG_URL}/{slug}/build"/>"#);
+/// The page must say it is this champion's, for Mayhem, on this patch.
+fn require_champion_page(html: &str, slug: &str, page: &str, patch: &str) -> Result<(), String> {
+    let mode_marker = format!(r#"<link rel="canonical" href="{OPGG_URL}/{slug}/{page}"/>"#);
     let query_marker = format!(r#""query":{{"region":"global","tier":"all","patch":"{patch}"}}"#);
     if !html.contains(&mode_marker)
         || !page_payloads(html).any(|p| p.contains("\"isAramMayhem\":true") && p.contains(&query_marker))
     {
-        return Err("OP.GG guide did not match the requested mode, champion and patch".into());
+        return Err(format!("OP.GG {page} page did not match the requested mode, champion and patch"));
     }
+    Ok(())
+}
+fn parse_opgg_guide(html: &str, slug: &str, patch: &str) -> Result<OpggGuide, String> {
+    require_champion_page(html, slug, "build", patch)?;
     let mut balance = Vec::new();
     if let Some((_, section)) = html.split_once(">Balance adjustment</p>") {
         let section = section.get(..section.len().min(6000)).unwrap_or(section);
@@ -297,34 +304,73 @@ fn parse_opgg_guide(html: &str, slug: &str, patch: &str) -> Result<OpggGuide, St
     }
     Ok(OpggGuide { patch: patch.into(), source: "OP.GG · Mayhem".into(), balance, builds, items: HashMap::new() })
 }
-#[tauri::command]
-pub async fn get_opgg_guide(
-    engine: tauri::State<'_, Arc<Engine>>,
-    champion_id: i64,
-    refresh: bool,
-) -> Result<Option<OpggGuide>, String> {
-    let (patch, slug, items) = {
-        let st = engine.lock();
-        if !st.settings.stats_provider.allows_opgg() {
-            return Err("OP.GG is disabled".into());
-        }
-        let row = st.opgg_rankings.get(champion_id).ok_or("Mayhem OP.GG rankings unavailable")?;
-        let slug = row
-            .provider_key
-            .clone()
-            .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-            .ok_or("OP.GG champion key unavailable; refresh rankings")?;
-        (st.opgg_rankings.patch.clone(), slug, st.item_names.clone())
-    };
-    let path = database_path(&engine);
-    let mode_key = format!("mayhem-guide-{champion_id}");
-    let cached = {
-        let path = path.clone();
-        let patch = patch.clone();
-        let key = mode_key.clone();
-        tokio::task::spawn_blocking(move || -> Result<Option<OpggGuide>, String> {
-            let db = open_database(&path)?;
-            let value: Option<String> = db
+impl OpggGuide {
+    pub fn cores(&self) -> Vec<Vec<i64>> {
+        self.builds.iter().map(|b| b.core.clone()).collect()
+    }
+}
+
+/// One augment's share of all augments picked on this champion, in percent. The page's `tier` and
+/// `performance` are outcome-based; they are not read, let alone shown (docs/providers.md).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AugmentShare {
+    id: i64,
+    popular: f64,
+}
+fn parse_opgg_augments(html: &str, slug: &str, patch: &str) -> Result<Vec<AugmentShare>, String> {
+    require_champion_page(html, slug, "augments", patch)?;
+    let rows = page_payloads(html)
+        .filter(|p| p.contains("\"popular\":"))
+        .find_map(|payload| {
+            let start = payload.find("\"data\":[{\"id\":")? + "\"data\":".len();
+            serde_json::Deserializer::from_str(&payload[start..]).into_iter::<Vec<AugmentShare>>().next()?.ok()
+        })
+        .ok_or("OP.GG augment table format unavailable")?;
+    let mut ids = std::collections::HashSet::new();
+    let sum: f64 = rows.iter().map(|r| r.popular).sum();
+    // The shares of a whole table add up to everything picked. Anything else means the field changed.
+    if rows.len() < 100
+        || !(95.0..=105.0).contains(&sum)
+        || rows.iter().any(|r| r.id <= 0 || !(0.0..=100.0).contains(&r.popular) || !ids.insert(r.id))
+    {
+        return Err("OP.GG augment table is not a table of pick shares".into());
+    }
+    Ok(rows)
+}
+/// The shares as the overlay shows them. An augment at 0 was not seen picked, so it has no rank.
+pub fn popularity(rows: Vec<AugmentShare>) -> HashMap<i64, AugmentPopularity> {
+    let total = rows.len();
+    let observed = rows.into_iter().filter(|r| r.popular > 0.0).map(|r| (r.id, r.popular, None)).collect();
+    engine::champion::rank_popularity(total, observed)
+}
+
+/// The patch and page name of a champion, from OP.GG's own Mayhem table.
+pub fn champion_page(st: &EngineState, champion_id: i64) -> Result<(String, String), String> {
+    let row = st.opgg_rankings.get(champion_id).ok_or("Mayhem OP.GG rankings unavailable")?;
+    let slug = row
+        .provider_key
+        .clone()
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .ok_or("OP.GG champion key unavailable; refresh rankings")?;
+    Ok((st.opgg_rankings.patch.clone(), slug))
+}
+/// A champion page, from the cache or, when `request` allows it, from OP.GG. Pages are requested at
+/// least [`PAGE_GAP`] apart; `None` when it is not cached and cannot be requested now.
+async fn cached_page<T>(
+    path: &Path,
+    key: String,
+    url: String,
+    patch: &str,
+    request: bool,
+    parse: impl FnOnce(&str) -> Result<T, String>,
+) -> Result<Option<T>, String>
+where
+    T: Serialize + serde::de::DeserializeOwned + Send + 'static,
+{
+    let cached = tokio::task::spawn_blocking({
+        let (path, key, patch) = (path.to_owned(), key.clone(), patch.to_owned());
+        move || -> Result<Option<T>, String> {
+            let value: Option<String> = open_database(&path)?
                 .query_row(
                     "SELECT payload FROM provider_cache WHERE provider='opgg' AND mode=?1 AND patch=?2",
                     params![key, patch],
@@ -333,29 +379,21 @@ pub async fn get_opgg_guide(
                 .optional()
                 .map_err(|e| e.to_string())?;
             value.map(|v| serde_json::from_str(&v).map_err(|e| e.to_string())).transpose()
-        })
-        .await
-        .map_err(|e| e.to_string())??
-    };
-    if let Some(mut guide) = cached {
-        guide.items = items;
-        return Ok(Some(guide));
-    }
-    if !refresh {
-        return Ok(None);
-    }
-    if busy(&engine.lock()) {
-        return Err("Guide is not cached; load it before your next match".into());
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if cached.is_some() || !request {
+        return Ok(cached);
     }
     static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
     {
         let mut last = LAST.lock().map_err(|e| e.to_string())?;
-        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
-            return Err("OP.GG guide requests are limited to one every 30 seconds".into());
+        if last.is_some_and(|t| t.elapsed() < PAGE_GAP) {
+            return Ok(None);
         }
         *last = Some(Instant::now());
     }
-    let url = format!("{OPGG_URL}/{slug}/build");
     let http = reqwest::Client::builder()
         .user_agent(concat!("Reroll/", env!("CARGO_PKG_VERSION"), " (+https://github.com/spkesDE/Reroll)"))
         .timeout(Duration::from_secs(20))
@@ -364,23 +402,71 @@ pub async fn get_opgg_guide(
     let response =
         http.get(&url).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
     if response.url().as_str() != url {
-        return Err("Unexpected OP.GG guide redirect".into());
+        return Err("Unexpected OP.GG redirect".into());
     }
-    let mut guide = parse_opgg_guide(&response.text().await.map_err(|e| e.to_string())?, &slug, &patch)?;
-    let payload = serde_json::to_string(&guide).map_err(|e| e.to_string())?;
+    let value = parse(&response.text().await.map_err(|e| e.to_string())?)?;
+    let payload = serde_json::to_string(&value).map_err(|e| e.to_string())?;
+    let (path, patch) = (path.to_owned(), patch.to_owned());
     tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let db = open_database(&path)?;
-        db.execute(
-            "INSERT OR REPLACE INTO provider_cache VALUES ('opgg',?1,?2,?3,?4)",
-            params![mode_key, patch, unix_now(), payload],
-        )
-        .map_err(|e| e.to_string())?;
+        open_database(&path)?
+            .execute(
+                "INSERT OR REPLACE INTO provider_cache VALUES ('opgg',?1,?2,?3,?4)",
+                params![key, patch, unix_now(), payload],
+            )
+            .map_err(|e| e.to_string())?;
         Ok(())
     })
     .await
     .map_err(|e| e.to_string())??;
-    guide.items = items;
-    Ok(Some(guide))
+    Ok(Some(value))
+}
+pub async fn champion_guide(
+    path: &Path,
+    champion_id: i64,
+    slug: &str,
+    patch: &str,
+    request: bool,
+) -> Result<Option<OpggGuide>, String> {
+    let url = format!("{OPGG_URL}/{slug}/build");
+    let key = format!("mayhem-guide-{champion_id}");
+    cached_page(path, key, url, patch, request, |html| parse_opgg_guide(html, slug, patch)).await
+}
+pub async fn champion_augments(
+    path: &Path,
+    champion_id: i64,
+    slug: &str,
+    patch: &str,
+    request: bool,
+) -> Result<Option<Vec<AugmentShare>>, String> {
+    let url = format!("{OPGG_URL}/{slug}/augments");
+    let key = format!("mayhem-augments-{champion_id}");
+    cached_page(path, key, url, patch, request, |html| parse_opgg_augments(html, slug, patch)).await
+}
+#[tauri::command]
+pub async fn get_opgg_guide(
+    engine: tauri::State<'_, Arc<Engine>>,
+    champion_id: i64,
+    refresh: bool,
+) -> Result<Option<OpggGuide>, String> {
+    let (patch, slug, items, playing) = {
+        let st = engine.lock();
+        if !st.settings.uses_opgg() {
+            return Err("OP.GG is disabled".into());
+        }
+        let (patch, slug) = champion_page(&st, champion_id)?;
+        (patch, slug, st.item_names.clone(), busy(&st))
+    };
+    let path = database_path(&engine);
+    let guide = champion_guide(&path, champion_id, &slug, &patch, refresh && !playing).await?;
+    match guide {
+        Some(mut guide) => {
+            guide.items = items;
+            Ok(Some(guide))
+        }
+        None if !refresh => Ok(None),
+        None if playing => Err("Guide is not cached; load it before your next match".into()),
+        None => Err("OP.GG was asked a moment ago; try again in a few seconds".into()),
+    }
 }
 
 #[cfg(test)]
@@ -415,5 +501,35 @@ mod tests {
         assert!(guide.balance.is_empty());
         assert!(parse_opgg_guide(&page, "lux", "16.24").is_err());
         assert!(parse_opgg_guide(&page, "poppy", "16.23").is_err());
+    }
+    #[test]
+    fn augment_shares_are_read_without_the_outcome_fields() {
+        let query = r#"{"query":{"region":"global","tier":"all","patch":"16.24"},"isAramMayhem":true}"#;
+        let page = |share: f64| {
+            let rows: Vec<_> = (1..=100)
+                .map(|id| {
+                    let popular = if id == 100 { 0.0 } else { share };
+                    serde_json::json!({"id":id,"tier":0,"performance":109.2,"popular":popular,"name":"x"})
+                })
+                .collect();
+            let table = format!(r#"6f:["$","$L70",null,{{"data":{}}}]"#, serde_json::to_string(&rows).unwrap());
+            format!(
+                r#"<link rel="canonical" href="{OPGG_URL}/poppy/augments"/><script>self.__next_f.push({})</script><script>self.__next_f.push({})</script>"#,
+                serde_json::json!([1, query]),
+                serde_json::json!([1, table])
+            )
+        };
+        let good = page(100.0 / 99.0);
+        let rows = parse_opgg_augments(&good, "poppy", "16.24").unwrap();
+        assert_eq!(rows.len(), 100);
+        assert!(!serde_json::to_string(&rows).unwrap().contains("performance"));
+        let ranked = popularity(rows);
+        assert_eq!(ranked.len(), 99, "an augment nobody was seen picking has no rank");
+        assert_eq!((ranked[&1].total, ranked[&1].ranked, ranked[&1].sample_count), (100, 99, None));
+        assert!((ranked[&1].pick_share - 1.0 / 99.0).abs() < 1e-9);
+
+        assert!(parse_opgg_augments(&good, "lux", "16.24").is_err());
+        assert!(parse_opgg_augments(&good, "poppy", "16.23").is_err());
+        assert!(parse_opgg_augments(&page(5.0), "poppy", "16.24").is_err(), "not shares of one whole");
     }
 }

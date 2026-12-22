@@ -266,6 +266,8 @@ export interface Snapshot {
     loading: boolean;
     error: string | null;
     /** An offer is on screen but the champion could not be identified. */
+    /** The provider the offer's numbers are from. */
+    source: string | null;
     championUnknown: boolean;
   };
   vision: {
@@ -309,6 +311,9 @@ export interface Snapshot {
     opgg: string;
     aramkit: string;
     mayhem: string;
+    /** Where the champion's augment numbers and build paths come from. */
+    augments: string;
+    builds: string;
     metadata: string;
   };
   dataset: {
@@ -417,7 +422,12 @@ export interface AppConfig {
   overlayScale: number;
   overlayOffsetY: number;
   overlayOffsetX: number;
+  /** Where champion tiers come from. */
   statsProvider: StatsProvider;
+  /** Where the augment pick frequencies come from. */
+  augmentSource: StatsProvider;
+  /** Where the item build paths come from. Automatic offers every provider's. */
+  buildSource: StatsProvider;
 }
 
 /** Where the update check stands. Mirrors `updates::UpdateStatus` in the backend. */
@@ -515,7 +525,8 @@ export interface AugmentReference {
     total: number;
     ranked: number;
     tier: "S" | "A" | "B" | "C" | "D";
-    sampleCount: number;
+    /** Null where the provider publishes shares only (OP.GG). */
+    sampleCount: number | null;
     pickShare: number;
     lowSample: boolean;
   } | null;
@@ -549,8 +560,13 @@ export interface BuildItem {
 export interface BuildOption {
   key: string;
   label: string;
-  pickRate: number;
-  sampleCount: number;
+  source: string;
+  patch: string;
+  /** From an earlier patch than the game's. */
+  stale: boolean;
+  /** Null when the provider publishes the path without rates. */
+  pickRate: number | null;
+  sampleCount: number | null;
   /** Confirmed augment categories this archetype fits. */
   fit: string[];
   starters: BuildItem[];
@@ -565,12 +581,13 @@ export interface BuildOption {
 
 export interface ItemBuildView {
   championId: number;
-  source: string;
-  patch: string;
-  stale: boolean;
   /** The player is in a shopping window and the setting is on. */
   showInOverlay: boolean;
   isDead: boolean;
   respawnTimer: number;
   options: BuildOption[];
+  /** The key of the option shown as the main one. */
+  selected: string;
+  /** The player chose it; otherwise it is the first of the automatic order. */
+  chosen: boolean;
 }

@@ -11,8 +11,14 @@ const props = defineProps<{
   position?: [number, number] | null;
   /** Alt + Caps Lock is held: the panel can be dragged. */
   movable?: boolean;
+  /** The build selector takes clicks: Alt + Caps Lock is held, or this is the companion window. */
+  selectable?: boolean;
 }>();
-const emit = defineEmits<{ moved: [position: [number, number]] }>();
+const emit = defineEmits<{
+  moved: [position: [number, number]];
+  /** A build path by its key, or null for the automatic order. */
+  choose: [key: string | null];
+}>();
 
 const root = ref<HTMLElement | null>(null);
 /** Where it is while being dragged, before the drop is saved. */
@@ -71,9 +77,24 @@ watch(
     if (!grab) dragged.value = null;
   },
 );
-const primary = computed(() => props.build.options[0]);
+const primary = computed(
+  () =>
+    props.build.options.find((o) => o.key === props.build.selected) ??
+    props.build.options[0],
+);
 /** The panel shows two other paths, two boots and six situational items; the builds page all. */
-const alternatives = computed(() => props.build.options.slice(1, 3));
+const alternatives = computed(() =>
+  props.build.options.filter((o) => o !== primary.value).slice(0, 2),
+);
+/** The list keeps one order whatever is bought or chosen, so no row moves under the pointer. */
+const paths = computed(() =>
+  [...props.build.options].sort(
+    (a, b) =>
+      a.source.localeCompare(b.source) ||
+      (b.pickRate ?? 0) - (a.pickRate ?? 0) ||
+      a.key.localeCompare(b.key),
+  ),
+);
 const boots = computed(() => primary.value?.boots.slice(0, 2) ?? []);
 const situational = computed(
   () => primary.value?.situational.slice(0, 6) ?? [],
@@ -110,11 +131,12 @@ const opening = computed(
     @pointermove="drag"
     @pointerup="drop"
     @pointercancel="drop"
-    :aria-label="`Core items, ${primary.label}, ${build.source} ${build.patch}`"
+    :aria-label="`Core items, ${primary.label}, ${primary.source} ${primary.patch}`"
   >
     <!-- One vertical strip of the main path's core items: no order, no next marker, no labels. Owned
-         items stay dimmed with their check. No text at all, at the user's request: the source and
-         patch are in the aria-label, the full panel and the companion window. -->
+         items stay dimmed with their check. No text but the path's name below, at the user's request: the source and
+         patch are in the aria-label, the full panel and the companion window.
+         -->
     <div class="ov-build-items">
       <ItemTile
         v-for="i in primary.core"
@@ -123,6 +145,16 @@ const opening = computed(
         :icon="icon(i)"
       />
     </div>
+    <BuildSelect
+      v-if="paths.length > 1"
+      :options="paths"
+      :selected="primary.key"
+      :chosen="build.chosen"
+      :icons="icons"
+      :selectable="selectable"
+      compact
+      @choose="emit('choose', $event)"
+    />
   </aside>
   <aside
     v-else-if="primary"
@@ -140,8 +172,8 @@ const opening = computed(
       <div>
         <strong>Item build</strong>
         <small>
-          {{ build.source }} · {{ build.patch }}
-          <span v-if="build.stale" class="warn">· earlier patch</span>
+          {{ primary.source }} · {{ primary.patch }}
+          <span v-if="primary.stale" class="warn">· earlier patch</span>
         </small>
       </div>
       <span v-if="build.isDead" class="ov-respawn">
@@ -149,16 +181,31 @@ const opening = computed(
       </span>
     </header>
 
+    <template v-if="paths.length > 1">
+      <BuildSelect
+        :options="paths"
+        :selected="primary.key"
+        :chosen="build.chosen"
+        :icons="icons"
+        :selectable="selectable"
+        @choose="emit('choose', $event)"
+      />
+      <small v-if="!selectable" class="ov-build-label">
+        Hold Alt + Caps Lock and click to switch
+      </small>
+    </template>
+
     <section class="ov-build-primary">
       <div class="ov-build-option-head">
         <strong>{{ primary.label }}</strong>
         <span v-for="f in primary.fit" :key="f" class="ov-pill">
           {{ f }} fit
         </span>
-        <small>
+        <small v-if="primary.pickRate !== null && primary.sampleCount !== null">
           {{ percent(primary.pickRate) }} picked ·
           {{ games(primary.sampleCount) }} games
         </small>
+        <small v-else>Published path</small>
       </div>
 
       <div v-if="nextItem(primary)" class="ov-next">
@@ -225,7 +272,7 @@ const opening = computed(
       <div v-for="o in alternatives" :key="o.key" class="ov-build-alt">
         <div class="ov-build-alt-head">
           <strong>{{ o.label }}</strong>
-          <small>{{ percent(o.pickRate) }}</small>
+          <small v-if="o.pickRate !== null">{{ percent(o.pickRate) }}</small>
         </div>
         <div class="ov-build-items path">
           <ItemTile

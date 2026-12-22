@@ -418,7 +418,8 @@ pub struct AugmentPopularity {
     pub total: usize,
     pub ranked: usize,
     pub tier: PopularityTier,
-    pub sample_count: i64,
+    /// `None` where the provider publishes shares only (OP.GG).
+    pub sample_count: Option<i64>,
     pub pick_share: f64,
     pub low_sample: bool,
 }
@@ -437,6 +438,18 @@ pub struct ReferenceRows {
     pub augments: Vec<AugmentReference>,
 }
 impl ReferenceRows {
+    /// The cards on screen against one provider's table.
+    pub fn from_popularity(ids: &[i64], popularity: &std::collections::HashMap<i64, AugmentPopularity>) -> Self {
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        Self {
+            augments: ids
+                .into_iter()
+                .map(|id| AugmentReference { id, popularity: popularity.get(&id).copied() })
+                .collect(),
+        }
+    }
     pub fn from_rows(rows: &[RankedAugment], champion: &super::champion::ChampionData) -> Self {
         let mut augments: Vec<_> = rows
             .iter()
@@ -450,6 +463,8 @@ impl ReferenceRows {
 #[serde(rename_all = "camelCase")]
 pub struct StatsView {
     pub offer: Option<ReferenceRows>,
+    /// The provider the offer's numbers are from.
+    pub source: Option<&'static str>,
     pub freshness: Option<aramkit_client::Freshness>,
     pub loading: bool,
     pub error: Option<String>,
@@ -523,7 +538,7 @@ mod frequency_tests {
                 total: 244,
                 ranked: 147,
                 tier: PopularityTier::S,
-                sample_count: 500,
+                sample_count: Some(500),
                 pick_share: 0.12,
                 low_sample: false,
             },

@@ -13,6 +13,7 @@ declare module 'vue' {
   export interface GlobalComponents {
     AugmentNotebook: typeof import('./src/components/AugmentNotebook.vue')['default']
     AugmentOverlayCard: typeof import('./src/components/AugmentOverlayCard.vue')['default']
+    BuildSelect: typeof import('./src/components/BuildSelect.vue')['default']
     ChampionOverride: typeof import('./src/components/ChampionOverride.vue')['default']
     ItemBuildPanel: typeof import('./src/components/ItemBuildPanel.vue')['default']
     ItemTile: typeof import('./src/components/ItemTile.vue')['default']

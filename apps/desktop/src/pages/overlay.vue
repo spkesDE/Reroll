@@ -26,6 +26,13 @@ const itemBuild = computed(() =>
   s.value?.itemBuild?.showInOverlay ? s.value.itemBuild : null,
 );
 const itemIcons = useItemIcons(itemBuild);
+async function chooseItemBuild(key: string | null) {
+  try {
+    await invoke("choose_item_build", { key });
+  } catch (e) {
+    console.warn("Choosing the item build failed", e);
+  }
+}
 async function saveItemBuildPosition(position: [number, number]) {
   try {
     await invoke("set_item_build_position", { position });
@@ -174,6 +181,7 @@ watch(
               :simple="s.options.simpleMode"
               :category-fit="shared(card)"
               :most-picked="!!card && card.id === mostPickedId"
+              :source="s.stats.source"
             />
           </div>
         </template>
@@ -193,7 +201,9 @@ watch(
       :compact="s.options.itemBuildCompact"
       :position="s.options.itemBuildPosition"
       :movable="s.options.itemBuildMoving"
+      :selectable="s.options.itemBuildMoving"
       @moved="saveItemBuildPosition"
+      @choose="chooseItemBuild"
     />
   </div>
 </template>

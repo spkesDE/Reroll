@@ -179,7 +179,7 @@ async fn run(engine: Arc<Engine>) {
                 have_locale.as_deref() != Some(locale.as_str()) && catalogue_at.is_some_and(|t| t.elapsed() < RETRY);
             if due && !backing_off && {
                 let st = engine.lock();
-                !crate::providers::busy(&st) && st.settings.stats_provider.allows_mayhem()
+                !crate::providers::busy(&st) && st.settings.uses_aramkit()
             } {
                 catalogue_at = Some(Instant::now());
                 // The service first; when it has no catalogue, the same reading straight from
@@ -241,7 +241,7 @@ async fn run(engine: Arc<Engine>) {
             (
                 st.dataset.manifest().map(|m| m.patch.clone()),
                 st.rankings.by_id.keys().copied().collect::<Vec<_>>(),
-                !crate::providers::busy(&st) && st.settings.stats_provider.allows_mayhem(),
+                !crate::providers::busy(&st) && st.settings.uses_aramkit(),
             )
         };
         if let Some(patch) = patch {
@@ -284,7 +284,7 @@ async fn run(engine: Arc<Engine>) {
         }
         let mut st = engine.lock();
         if enemies.is_empty()
-            || !crate::providers::mayhem_data_allowed(&st)
+            || !(crate::providers::in_mayhem(&st) && st.settings.uses_aramkit())
             || st.static_data.as_ref().is_some_and(|d| d.patch != damage.patch)
         {
             st.anvils.enemy_damage = None;

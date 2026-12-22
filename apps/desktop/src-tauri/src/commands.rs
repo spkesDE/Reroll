@@ -48,6 +48,8 @@ pub struct SettingsPatch {
     overlay_offset_y: Option<i32>,
     overlay_offset_x: Option<i32>,
     stats_provider: Option<crate::providers::ProviderSelection>,
+    augment_source: Option<crate::providers::ProviderSelection>,
+    build_source: Option<crate::providers::ProviderSelection>,
 }
 
 #[tauri::command]
@@ -108,6 +110,12 @@ pub fn save_settings(app: AppHandle, engine: Shared<'_>, settings: SettingsPatch
         }
         if let Some(provider) = settings.stats_provider {
             cfg.stats_provider = provider;
+        }
+        if let Some(provider) = settings.augment_source {
+            cfg.augment_source = provider;
+        }
+        if let Some(provider) = settings.build_source {
+            cfg.build_source = provider;
         }
         let shell = (cfg.keep_in_tray, cfg.start_minimized);
         st.settings_dirty = true;
@@ -198,6 +206,13 @@ pub fn set_item_build_position(engine: Shared<'_>, position: Option<[f32; 2]>) -
     }
     engine.save_settings_if_dirty();
     Ok(())
+}
+
+/// Show this build path as the main one, by its key, or `None` to go back to the automatic order.
+/// Kept until the game ends; never persisted.
+#[tauri::command]
+pub fn choose_item_build(engine: Shared<'_>, key: Option<String>) -> Result<(), String> {
+    engine.lock().choose_item_build(key)
 }
 
 #[tauri::command]

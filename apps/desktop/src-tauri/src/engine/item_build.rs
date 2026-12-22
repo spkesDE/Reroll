@@ -26,6 +26,8 @@ const TRUE_DAMAGE_SHARE: f64 = 0.25;
 /// Everything the recommender reads. All of it is already in memory during play.
 pub struct Inputs<'a> {
     pub archetypes: &'a [ArchetypeBuild],
+    /// Where the archetypes are from.
+    pub origin: Origin,
     /// Item IDs in the local player's inventory, as the Live Client Data API reports them.
     pub owned: &'a [i64],
     /// Display tags (`kDamage`, `kResilience`...) of the augments the player confirmed.
@@ -39,10 +41,6 @@ pub struct Inputs<'a> {
 #[serde(rename_all = "camelCase")]
 pub struct ItemBuildView {
     pub champion_id: i64,
-    pub source: String,
-    pub patch: String,
-    /// The build is from an earlier patch than the game's static data.
-    pub stale: bool,
     /// The overlay should show the panel now: the player is in a shopping window (dead, or the
     /// opening seconds in the fountain) and the setting is on.
     pub show_in_overlay: bool,
@@ -50,6 +48,20 @@ pub struct ItemBuildView {
     pub is_dead: bool,
     pub respawn_timer: f64,
     pub options: Vec<BuildOption>,
+    /// The key of the option shown as the main one.
+    pub selected: String,
+    /// The player chose it; otherwise it is the first of the automatic order.
+    pub chosen: bool,
+}
+
+/// Where a path was published.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Origin {
+    pub source: String,
+    pub patch: String,
+    /// From an earlier patch than the game's static data.
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -59,9 +71,11 @@ pub struct BuildOption {
     pub key: String,
     /// The key in words: `On-Hit`.
     pub label: String,
-    /// Published pick rate of this archetype for the champion, 0..1.
-    pub pick_rate: f64,
-    pub sample_count: i64,
+    #[serde(flatten)]
+    pub origin: Origin,
+    /// Published pick rate of this archetype for the champion, 0..1. `None` when not published.
+    pub pick_rate: Option<f64>,
+    pub sample_count: Option<i64>,
     /// Augment categories this archetype fits, from the confirmed augments: `Damage`, `Resilience`...
     pub fit: Vec<String>,
     /// The first starter set, for the opening purchase.
@@ -135,7 +149,7 @@ pub fn defense_note(categories: &[String], damage: Option<DamageSplit>) -> Optio
     }
 }
 
-/// The archetypes as choices, the most relevant first.
+/// The archetypes as choices, in the provider's order. See [`order`].
 pub fn recommend(input: &Inputs<'_>) -> Vec<BuildOption> {
     let owned: HashSet<i64> = input.owned.iter().copied().collect();
     let item = |id: i64, note: Option<String>| BuildItem {
@@ -144,7 +158,7 @@ pub fn recommend(input: &Inputs<'_>) -> Vec<BuildOption> {
         owned: owned.contains(&id),
         note,
     };
-    let mut options: Vec<BuildOption> = input
+    input
         .archetypes
         .iter()
         .map(|a| {
@@ -171,8 +185,9 @@ pub fn recommend(input: &Inputs<'_>) -> Vec<BuildOption> {
             BuildOption {
                 key: a.key.clone(),
                 label: label(&a.key),
-                pick_rate: a.pick_rate,
-                sample_count: a.sample_count,
+                origin: input.origin.clone(),
+                pick_rate: Some(a.pick_rate),
+                sample_count: Some(a.sample_count),
                 fit: category_fit(&a.key, input.augment_tags),
                 starters: a
                     .starters
@@ -186,10 +201,44 @@ pub fn recommend(input: &Inputs<'_>) -> Vec<BuildOption> {
                 situational,
             }
         })
-        .collect();
-    // Stable: ties keep the provider's archetype order.
+        .collect()
+}
+
+/// Core paths a provider publishes as bare item lists, as further choices. A path already offered is
+/// not repeated. Nothing is filled in: no rates, boots or situational items, and no category fit.
+pub fn add_published(
+    options: &mut Vec<BuildOption>,
+    cores: &[Vec<i64>],
+    origin: &Origin,
+    name: &str,
+    owned: &[i64],
+    names: &HashMap<i64, String>,
+) {
+    let mut number = 0;
+    for ids in cores {
+        if options.iter().any(|o| o.core.iter().map(|i| i.id).eq(ids.iter().copied())) {
+            continue;
+        }
+        number += 1;
+        let core: Vec<BuildItem> = ids
+            .iter()
+            .map(|&id| BuildItem { id, name: names.get(&id).cloned(), owned: owned.contains(&id), note: None })
+            .collect();
+        options.push(BuildOption {
+            key: format!("{}_{number}", name.to_lowercase().replace('.', "")),
+            label: format!("{name} {number}"),
+            origin: origin.clone(),
+            next: core.iter().find(|i| !i.owned).map(|i| i.id),
+            owned_core: core.iter().filter(|i| i.owned).count(),
+            core,
+            ..Default::default()
+        });
+    }
+}
+
+/// The most relevant choice first. Stable: ties keep the providers' order.
+pub fn order(options: &mut [BuildOption]) {
     options.sort_by(|a, b| b.owned_core.cmp(&a.owned_core).then(b.fit.len().cmp(&a.fit.len())));
-    options
 }
 
 #[cfg(test)]
@@ -239,14 +288,17 @@ mod tests {
         }
 
         fn run(&self, owned: &[i64], damage: Option<DamageSplit>) -> Vec<BuildOption> {
-            recommend(&Inputs {
+            let mut options = recommend(&Inputs {
                 archetypes: &self.archetypes,
+                origin: Origin::default(),
                 owned,
                 augment_tags: &self.tags,
                 enemy_damage: damage,
                 names: &self.names,
                 categories: &self.categories,
-            })
+            });
+            order(&mut options);
+            options
         }
     }
 
@@ -262,6 +314,21 @@ mod tests {
         assert_eq!(options[0].owned_core, 1);
         assert!(options[0].core[0].owned);
         assert!(!options[0].core[1].owned);
+    }
+
+    #[test]
+    fn published_paths_are_added_once_and_without_made_up_numbers() {
+        let f = Fixture::new(vec![archetype("crit", &[6672, 3031], &[])]);
+        let mut options = f.run(&[3075], None);
+        let origin = Origin { source: "OP.GG · Mayhem".into(), patch: "16.24".into(), stale: false };
+        let cores = [vec![6672, 3031], vec![3075, 3065], vec![3031, 3075]];
+        add_published(&mut options, &cores, &origin, "OP.GG", &[3075], &f.names);
+        order(&mut options);
+        assert_eq!(options.iter().map(|o| o.key.as_str()).collect::<Vec<_>>(), ["opgg_1", "opgg_2", "crit"]);
+        let first = &options[0];
+        assert_eq!((first.label.as_str(), first.next, first.owned_core), ("OP.GG 1", Some(3065), 1));
+        assert_eq!((first.pick_rate, first.sample_count), (None, None));
+        assert_eq!(first.origin, origin);
     }
 
     #[test]

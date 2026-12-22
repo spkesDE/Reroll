@@ -9,6 +9,8 @@ const props = defineProps<{
   categoryFit: string;
   /** The offer's most-picked card for this champion. Popularity only, never performance. */
   mostPicked?: boolean;
+  /** The provider the numbers are from. */
+  source?: string | null;
 }>();
 const popularity = computed(() => props.stats?.popularity);
 /** What the pick tier means, in popularity terms only (docs/providers.md). */
@@ -43,7 +45,7 @@ const subtitle = computed(() => {
       `#${p.rank}/${p.total}${p.ranked < p.total ? ` (${p.ranked} ranked)` : ""}`,
     );
   if (props.categoryFit) parts.push(`${props.categoryFit} fit`);
-  if (props.simple && p) parts.push("ARAMKit");
+  if (props.simple && p && props.source) parts.push(props.source);
   return parts.join(" \u00b7 ");
 });
 </script>
@@ -86,12 +88,12 @@ const subtitle = computed(() => {
         <small>Share</small>
         <strong>{{ frequency(popularity.pickShare) }}</strong>
       </span>
-      <span>
+      <span v-if="popularity.sampleCount !== null">
         <small>Picks</small>
         <strong>{{ sample(popularity.sampleCount) }}</strong>
         <em v-if="popularity.lowSample" class="warn">low</em>
       </span>
-      <span class="ov-aug-source">ARAMKit</span>
+      <span class="ov-aug-source">{{ source }}</span>
     </div>
   </div>
 </template>

@@ -125,6 +125,8 @@ fn start_session(st: &mut EngineState, data: &AllGameData) {
 fn end_session(st: &mut EngineState) {
     // A hand-picked champion was for that game only.
     st.champion_override = None;
+    // So was a hand-picked build path.
+    st.chosen_build = None;
     // A new game may try the cache again.
     st.static_cache_miss = None;
     if let Some(game) = st.game.take() {

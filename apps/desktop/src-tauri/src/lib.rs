@@ -80,6 +80,7 @@ pub fn run() {
             commands::set_champion_override,
             commands::get_champions,
             commands::set_item_build_position,
+            commands::choose_item_build,
             commands::get_chat_status,
             commands::set_chat_status,
             commands::report_frontend_error,
@@ -125,6 +126,7 @@ pub fn run() {
             engine::champselect::spawn(engine.clone());
             engine::stats::spawn(engine.clone());
             providers::opgg::spawn(engine.clone());
+            providers::opgg_champion::spawn(engine.clone());
             augment_icons::spawn(engine.clone());
 
             let handle = app.handle().clone();

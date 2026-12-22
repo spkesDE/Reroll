@@ -89,16 +89,18 @@ const item = (id: number, note: string | null = null): BuildItem => ({
 const path = (ids: number[]) => ids.map((id) => item(id));
 const nextOf = (core: BuildItem[]) => core.find((i) => !i.owned)?.id ?? null;
 
+const ARAMKIT = { source: "ARAMKit · Mayhem", patch: "16.24", stale: false };
+
 function itemBuild(dead: boolean): ItemBuildView {
   OWNED = new Set(dead ? [6672, 3006] : []);
   const crit = path([6672, 3031, 3036, 3094]);
   const onHit = path([3153, 3124, 3302, 3091]);
   const lethality = path([6676, 3031, 3036]);
+  const opgg = path([6672, 3046, 3031]);
   return {
     championId: 222,
-    source: "ARAMKit · Mayhem",
-    patch: "16.24",
-    stale: false,
+    selected: "crit",
+    chosen: false,
     showInOverlay: true,
     isDead: dead,
     respawnTimer: dead ? 14 : 0,
@@ -106,6 +108,7 @@ function itemBuild(dead: boolean): ItemBuildView {
       {
         key: "crit",
         label: "Crit",
+        ...ARAMKIT,
         pickRate: 0.612,
         sampleCount: 18432,
         fit: ["Damage"],
@@ -126,6 +129,7 @@ function itemBuild(dead: boolean): ItemBuildView {
       {
         key: "on_hit",
         label: "On-Hit",
+        ...ARAMKIT,
         pickRate: 0.241,
         sampleCount: 7261,
         fit: ["Damage"],
@@ -139,6 +143,7 @@ function itemBuild(dead: boolean): ItemBuildView {
       {
         key: "lethality",
         label: "Lethality",
+        ...ARAMKIT,
         pickRate: 0.094,
         sampleCount: 2804,
         fit: [],
@@ -148,6 +153,21 @@ function itemBuild(dead: boolean): ItemBuildView {
         next: nextOf(lethality),
         ownedCore: 0,
         situational: [item(3026)],
+      },
+      {
+        key: "opgg_1",
+        label: "OP.GG 1",
+        ...ARAMKIT,
+        source: "OP.GG · Mayhem",
+        pickRate: null,
+        sampleCount: null,
+        fit: [],
+        starters: [],
+        boots: [],
+        core: opgg,
+        next: nextOf(opgg),
+        ownedCore: opgg.filter((i) => i.owned).length,
+        situational: [],
       },
     ],
   };
@@ -249,6 +269,8 @@ export const DEMO_CONFIG: AppConfig = {
   overlayOffsetY: 0,
   overlayOffsetX: 0,
   statsProvider: "auto",
+  augmentSource: "auto",
+  buildSource: "auto",
 };
 
 export function snapshot(
@@ -366,6 +388,7 @@ export function snapshot(
     },
     stats: {
       offer: offer ? { augments: POPULARITY } : null,
+      source: "ARAMKit",
       freshness: "live",
       loading: false,
       error: null,
@@ -400,6 +423,8 @@ export function snapshot(
       opgg: "Available",
       aramkit: "Available",
       mayhem: "ARAMKit",
+      augments: "ARAMKit",
+      builds: "ARAMKit + OP.GG",
       metadata: "CommunityDragon",
     },
     dataset: {

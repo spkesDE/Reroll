@@ -2,6 +2,27 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ChatStatus } from "../types";
 const { snapshot: s, config: cfg, save } = useEngine();
+/** What each kind of data can be read from, and what Automatic does for it. */
+const SOURCES = [
+  {
+    key: "statsProvider",
+    status: "mayhem",
+    label: "Champion tiers",
+    auto: "ARAMKit, else OP.GG",
+  },
+  {
+    key: "augmentSource",
+    status: "augments",
+    label: "Augments",
+    auto: "ARAMKit, else OP.GG",
+  },
+  {
+    key: "buildSource",
+    status: "builds",
+    label: "Item builds",
+    auto: "both",
+  },
+] as const;
 const directory = ref("");
 const chat = ref<ChatStatus | null>(null);
 const chatError = ref("");
@@ -195,30 +216,33 @@ async function setChat(value: ChatStatus) {
       title="Data providers"
       subtitle="Choose which statistics sources Reroll will query."
     >
-      <label class="field">
-        Statistics source
+      <label
+        v-for="source in SOURCES"
+        :key="source.key"
+        class="field source-field"
+      >
+        {{ source.label }}
         <select
-          :value="cfg.statsProvider"
+          :value="cfg[source.key]"
           @change="
             save({
-              statsProvider: ($event.target as HTMLSelectElement)
-                .value as typeof cfg.statsProvider,
+              [source.key]: ($event.target as HTMLSelectElement).value,
             })
           "
         >
-          <option value="auto">Automatic · Mayhem fallback</option>
-          <option value="aramkit">ARAMKit · Mayhem</option>
-          <option value="opgg">OP.GG · Mayhem</option>
-          <option value="communitydragon">
-            CommunityDragon · static data only
-          </option>
+          <option value="auto">Automatic · {{ source.auto }}</option>
+          <option value="aramkit">ARAMKit</option>
+          <option value="opgg">OP.GG</option>
+          <option value="communitydragon">Off</option>
         </select>
+        <small class="muted">In use: {{ s?.providers[source.status] }}</small>
       </label>
       <p class="muted">
-        CommunityDragon provides localized game metadata. Missing mode-specific
-        statistics stay unavailable.
+        All numbers are for ARAM: Mayhem. OP.GG publishes augment pick shares
+        without sample counts, and item paths without rates. Its pages for your
+        champion load in champion select. Names and icons always come from
+        CommunityDragon.
       </p>
-      <p class="muted">{{ s?.providers.opgg }} · {{ s?.providers.mayhem }}</p>
     </SectionCard>
     <UpdatePanel />
   </template>

@@ -1096,6 +1096,91 @@ html[data-window="overlay"] body {
   font-weight: 700;
   font-size: 0.85em;
 }
+.source-field {
+  margin-bottom: 14px;
+}
+.ov-select {
+  position: relative;
+}
+.ov-select button {
+  min-height: 0;
+  border: 1px solid #ffffff1f;
+  border-radius: 0.7vh;
+  background: #ffffff0a;
+  color: inherit;
+  font: inherit;
+  opacity: 1;
+}
+.ov-select button:not(:disabled) {
+  cursor: pointer;
+}
+.ov-select button:not(:disabled):hover {
+  background: #ffffff1f;
+}
+.ov-select-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0.5vh 0.9vh;
+}
+.ov-select small {
+  color: var(--ov-text-dim);
+  font-size: 0.72em;
+}
+.ov-select-button[aria-expanded="true"] {
+  border-color: var(--ov-accent);
+}
+.ov-select-list {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 0.4vh);
+  left: 50%;
+  transform: translateX(calc(-50% + var(--shift, 0px)));
+  display: grid;
+  gap: 0.4vh;
+  min-width: 100%;
+  padding: 0.6vh;
+  background: #131a2e;
+  border: 1px solid var(--ov-edge);
+  border-radius: 0.9vh;
+  box-shadow: 0 0.6vh 2vh #000b;
+}
+.ov-select.up .ov-select-list {
+  top: auto;
+  bottom: calc(100% + 0.4vh);
+}
+.ov-select-list button {
+  display: grid;
+  gap: 0.3vh;
+  justify-items: start;
+  padding: 0.5vh 0.7vh;
+  white-space: nowrap;
+}
+/* As wide as the icons, whatever the name: it asks for no width of its own. */
+.ov-select.compact {
+  width: 0;
+  min-width: 100%;
+}
+.ov-select.compact .ov-select-button {
+  gap: 0.1vh;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0.62em;
+  line-height: 1.5;
+}
+.ov-select.compact .ov-select-button > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+.ov-select-arrow {
+  color: var(--ov-next);
+}
 .ov-build-primary {
   display: grid;
   gap: 0.8vh;
@@ -1222,7 +1307,7 @@ html[data-window="overlay"] body {
   justify-items: center;
   border-radius: 0.9vh;
 }
-.ov-build.compact .ov-build-items {
+.ov-build.compact > .ov-build-items {
   flex-direction: column;
   gap: 0.4vh;
 }

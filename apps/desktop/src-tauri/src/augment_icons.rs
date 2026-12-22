@@ -17,7 +17,7 @@ use std::{
 const MAX_ICON_BYTES: usize = 256 * 1024;
 const PNG_HEADER: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// At most this many item icons per request: one panel's worth.
-const MAX_ITEM_IDS: usize = 64;
+const MAX_ITEM_IDS: usize = 128;
 /// At most this many champion icons per request: the whole roster.
 const MAX_CHAMPION_IDS: usize = 256;
 
@@ -44,13 +44,13 @@ fn dir_of(engine: &Engine, patch: &str, kind: Kind) -> PathBuf {
         Kind::Champion => champion_root(engine, patch),
     }
 }
-/// Every item the champion's cached build mentions, in the build's order.
+/// Every item the champion's cached builds mention, in their order.
 fn build_items(st: &engine::EngineState) -> Option<(i64, Vec<i64>)> {
     let id = engine::champion::wanted_champion(st)?;
-    let build = st.champion.build_for(id)?;
+    let archetypes = st.champion.build_for(id).map(|b| b.archetypes.as_slice()).unwrap_or_default();
+    let published = st.opgg_cores(id).unwrap_or_default();
     let mut seen = HashSet::new();
-    let items = build
-        .archetypes
+    let items: Vec<i64> = archetypes
         .iter()
         .flat_map(|a| {
             a.core
@@ -60,9 +60,10 @@ fn build_items(st: &engine::EngineState) -> Option<(i64, Vec<i64>)> {
                 .chain(a.starters.iter().flat_map(|s| s.items.iter().copied()))
                 .chain(a.situational.iter().map(|s| s.id))
         })
+        .chain(published.iter().flatten().copied())
         .filter(|id| seen.insert(*id))
         .collect();
-    Some((id, items))
+    (!items.is_empty()).then_some((id, items))
 }
 fn icon_path(root: &Path, id: i64) -> PathBuf {
     root.join(format!("{id}.png"))
@@ -87,7 +88,8 @@ async fn run(engine: Arc<Engine>) {
         .build()
         .expect("HTTP configuration");
     let mut patch = String::new();
-    let mut champion = None;
+    // The champion and how many items its builds had: OP.GG's paths can arrive after ARAMKit's.
+    let mut champion: Option<(i64, usize)> = None;
     let mut pending: VecDeque<(Kind, i64, String)> = VecDeque::new();
     let mut next = Instant::now();
     loop {
@@ -98,10 +100,10 @@ async fn run(engine: Arc<Engine>) {
                 continue;
             }
             let build = build_items(&st);
-            let urls = build.as_ref().filter(|(id, _)| champion != Some(*id)).map(|(_, items)| {
+            let urls = build.as_ref().filter(|(id, items)| champion != Some((*id, items.len()))).map(|(_, items)| {
                 items.iter().filter_map(|i| st.item_icon_urls.get(i).map(|u| (*i, u.clone()))).collect::<Vec<_>>()
             });
-            (st.static_data.clone(), build.map(|(id, _)| id), urls)
+            (st.static_data.clone(), build.map(|(id, items)| (id, items.len())), urls)
         };
         let Some(data) = data else { continue };
         if data.patch != patch {
