@@ -155,7 +155,7 @@ jobs:
           version="${TAG#v}"
           zip="Reroll_${version}_x64-portable.zip"
           pnpm --filter desktop tauri signer sign --app-version "$version" "$(cygpath -m "$PWD")/$zip"
-          gh release download "$TAG" --pattern latest.json
+          gh release download "$TAG" --pattern latest.json --clobber
           node scripts/add-portable-update.mjs latest.json "$zip.sig" \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$zip"
           gh release upload "$TAG" latest.json --clobber
