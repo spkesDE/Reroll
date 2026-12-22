@@ -84,6 +84,7 @@ pub fn run() {
             commands::install_update,
             commands::get_install_mode,
             commands::open_releases_page,
+            commands::show_context_menu,
         ])
         .setup(|app| {
             let paths = app.path();

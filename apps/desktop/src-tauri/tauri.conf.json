@@ -16,11 +16,14 @@
       {
         "label": "companion",
         "title": "Reroll",
-        "width": 480,
-        "height": 880,
+        "width": 380,
+        "height": 726,
         "minWidth": 380,
         "minHeight": 480,
+        "maxWidth": 380,
+        "maxHeight": 726,
         "resizable": true,
+        "maximizable": false,
         "visible": false
       },
       {

@@ -5,12 +5,19 @@ use std::sync::Arc;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::engine::Engine;
 
 const TRAY_ID: &str = "main";
+/// Menu item ids. The tray's handler hears every menu of the app, so it serves the companion
+/// window's context menu too.
+const OPEN: &str = "open";
+const CHECK_UPDATES: &str = "check-updates";
+const QUIT: &str = "quit";
+/// Tells the companion window to check for updates and show the outcome (`UpdatePrompt.vue`).
+const CHECK_UPDATES_EVENT: &str = "check-updates";
 /// Passed on the command line by the Windows start-up entry, and by nothing else: a launch by hand
 /// always opens the window.
 pub const MINIMIZED_ARG: &str = "--minimized";
@@ -24,16 +31,23 @@ pub fn setup(app: &AppHandle, engine: &Arc<Engine>) -> tauri::Result<()> {
         (st.settings.keep_in_tray, st.settings.start_minimized)
     };
 
-    let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, OPEN, "Open", true, None::<&str>)?;
+    let check = MenuItem::with_id(app, CHECK_UPDATES, "Check for updates", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, QUIT, "Quit", true, None::<&str>)?;
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Reroll")
-        .menu(&Menu::with_items(app, &[&open, &quit])?)
+        .menu(&Menu::with_items(app, &[&open, &check, &quit])?)
         // A left click opens the window; the menu is the right click's.
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "open" => show_companion(app),
-            "quit" => app.exit(0),
+            OPEN => show_companion(app),
+            CHECK_UPDATES => {
+                show_companion(app);
+                if let Err(e) = app.emit_to("companion", CHECK_UPDATES_EVENT, ()) {
+                    log::warn!("check for updates: {e}");
+                }
+            }
+            QUIT => app.exit(0),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -62,6 +76,13 @@ pub fn setup(app: &AppHandle, engine: &Arc<Engine>) -> tauri::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The companion window's right-click menu, at the pointer.
+pub fn popup_context_menu(window: &WebviewWindow) -> tauri::Result<()> {
+    let check = MenuItem::with_id(window, CHECK_UPDATES, "Check for updates", true, None::<&str>)?;
+    let quit = MenuItem::with_id(window, QUIT, "Quit", true, None::<&str>)?;
+    window.popup_menu(&Menu::with_items(window, &[&check, &quit])?)
 }
 
 pub fn set_tray_visible(app: &AppHandle, visible: bool) {

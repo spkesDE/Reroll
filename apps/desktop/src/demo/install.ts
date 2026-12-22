@@ -92,6 +92,15 @@ export function installDemo() {
           return update;
         case "get_install_mode":
           return { portable: true, dataDir: "C:\\Reroll\\data" };
+        case "check_for_updates":
+          return (update = params.has("update")
+            ? {
+                state: "available",
+                current: "2.0.3",
+                version: "2.1.0",
+                notes: null,
+              }
+            : { state: "upToDate", current: "2.1.0" });
         case "install_update":
           return (async () => {
             for (let mb = 0; mb <= 20; mb += 2) {

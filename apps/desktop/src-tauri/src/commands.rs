@@ -300,6 +300,12 @@ pub fn get_install_mode(mode: State<'_, Mode>) -> InstallMode {
     InstallMode { portable: mode.is_portable(), data_dir: mode.data_dir().map(|d| d.display().to_string()) }
 }
 
+/// Opens the companion window's context menu at the pointer.
+#[tauri::command]
+pub fn show_context_menu(window: tauri::WebviewWindow) -> Result<(), String> {
+    crate::shell::popup_context_menu(&window).map_err(|e| e.to_string())
+}
+
 /// Opens the latest release on GitHub, where a portable copy finds its new zip if updating fails.
 #[tauri::command]
 pub fn open_releases_page() -> Result<(), String> {
