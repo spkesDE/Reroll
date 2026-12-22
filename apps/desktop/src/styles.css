@@ -1451,3 +1451,34 @@ html[data-window="overlay"] body {
 html {
   scrollbar-width: none;
 }
+.update-dialog {
+  width: min(380px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+}
+.update-dialog::backdrop {
+  background: rgb(8 10 12 / 70%);
+}
+.update-dialog h2 {
+  margin: 0 0 10px;
+  font-size: 17px;
+}
+.update-dialog p {
+  margin: 0 0 8px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.update-dialog progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}

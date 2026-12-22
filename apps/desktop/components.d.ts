@@ -23,5 +23,6 @@ declare module 'vue' {
     SettingToggle: typeof import('./src/components/SettingToggle.vue')['default']
     StatusChip: typeof import('./src/components/StatusChip.vue')['default']
     UpdatePanel: typeof import('./src/components/UpdatePanel.vue')['default']
+    UpdatePrompt: typeof import('./src/components/UpdatePrompt.vue')['default']
   }
 }

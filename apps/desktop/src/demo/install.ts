@@ -16,6 +16,7 @@ import {
   snapshot,
   type Scene,
 } from "./scenes";
+import type { UpdateStatus } from "../types";
 import "./demo.css";
 
 export function installDemo() {
@@ -33,6 +34,10 @@ export function installDemo() {
   const moving = params.has("move");
   let itemBuildPosition: [number, number] | null = null;
   let selectedIds: number[] | null = null;
+  // `&update` finds an app update; installing it runs to the end, then fails.
+  let update: UpdateStatus = params.has("update")
+    ? { state: "available", current: "2.0.3", version: "2.1.0", notes: null }
+    : { state: "idle" };
   const current = () => {
     const snap = snapshot(scene, { simple, tick });
     snap.options.itemBuildMoving = moving;
@@ -83,6 +88,24 @@ export function installDemo() {
               `https://raw.communitydragon.org/16.24/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${id}.png`,
             ]),
           );
+        case "get_update_status":
+          return update;
+        case "get_install_mode":
+          return { portable: true, dataDir: "C:\\Reroll\\data" };
+        case "install_update":
+          return (async () => {
+            for (let mb = 0; mb <= 20; mb += 2) {
+              update = {
+                state: "downloading",
+                version: "2.1.0",
+                downloaded: mb,
+                total: 20,
+              };
+              await new Promise((resolve) => setTimeout(resolve, 250));
+            }
+            update = { state: "failed", message: "Demo: nothing to install." };
+            throw new Error(update.message);
+          })();
         case "get_match_prompt":
           return "Demo match prompt";
         case "set_selected_augments":

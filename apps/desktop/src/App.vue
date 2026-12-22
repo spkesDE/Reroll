@@ -24,5 +24,6 @@ const home = computed(() => route.path === "/");
       <div v-if="error" class="notice error" role="alert">{{ error }}</div>
       <RouterView />
     </main>
+    <UpdatePrompt />
   </div>
 </template>

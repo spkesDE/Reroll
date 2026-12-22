@@ -45,7 +45,7 @@ Reroll is a free, open-source Windows companion for **League of Legends ARAM: Ma
 - Copies the running match as a ready-made question for an AI assistant: your champion, items and confirmed augments, plus the champions on both teams. No player names, and nothing is sent anywhere: the text only goes to your clipboard.
 - A compact main window with the connection and game status, the detected champion with a searchable override for every champion of the patch, and the overlay and app settings.
 - Records observed Mayhem matches, K/D/A and known outcomes to local SQLite. The recorder can only track matches while Reroll is running.
-- Supports configurable compact overlays directly above the detected cards, opacity, scale, position, system tray, optional Windows startup and signed app updates.
+- Supports configurable compact overlays directly above the detected cards, opacity, scale, position, system tray, optional Windows startup and signed app updates, for installed and portable copies: a prompt offers a new version, and one click installs it and restarts.
 
 ## Data sources
 

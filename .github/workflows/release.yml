@@ -107,13 +107,14 @@ jobs:
           releaseCommitish: ${{ github.sha }}
           releaseName: Reroll ${{ needs.version.outputs.tag }}
           releaseBody: |
-            Download `Reroll_*_x64-setup.exe` below and run it. Installed copies with
-            this version or later can update from the app: *Updates*, then *Check for updates*.
+            Download `Reroll_*_x64-setup.exe` below and run it. Installed and portable copies
+            can update from the app: *Updates*, then *Check for updates*.
 
             Or, to run it without installing, download `Reroll_*_x64-portable.zip`,
             extract it to a folder you own and run `reroll.exe`. Its settings stay in
-            a `data` folder beside it. It needs Microsoft Edge WebView2, which Windows 11 has. To
-            update it, replace the folder's contents with the new zip's, keeping `data`.
+            a `data` folder beside it. It needs Microsoft Edge WebView2, which Windows 11 has.
+            Portable copies up to 2.0.3 cannot update themselves yet: replace the folder's
+            contents with the new zip's once, keeping `data`.
 
             See the [Reroll README](https://github.com/spkesDE/Reroll) for supported modes and data sources.
           releaseDraft: true
@@ -123,7 +124,7 @@ jobs:
 
       # The portable copy: the executable tauri-action just built (everything it needs is compiled
       # in), with the marker file that turns portable mode on (`src-tauri/src/portable.rs`). It goes
-      # into the same draft. The installer's updater never touches it.
+      # into the same draft.
       - name: Upload the portable zip
         shell: pwsh
         env:
@@ -140,3 +141,21 @@ jobs:
           $zip = "Reroll_${version}_x64-portable.zip"
           Compress-Archive -Path $dir -DestinationPath $zip
           gh release upload $env:TAG $zip --clobber
+
+      # The portable copy's updater reads its own target from the update feed. The signature is bound
+      # to the version, as `requireSignedVersion` demands.
+      - name: Sign the portable zip and add it to latest.json
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          version="${TAG#v}"
+          zip="Reroll_${version}_x64-portable.zip"
+          pnpm --filter desktop tauri signer sign --app-version "$version" "$(cygpath -m "$PWD")/$zip"
+          gh release download "$TAG" --pattern latest.json
+          node scripts/add-portable-update.mjs latest.json "$zip.sig" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$zip"
+          gh release upload "$TAG" latest.json --clobber

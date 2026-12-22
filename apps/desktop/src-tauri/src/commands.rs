@@ -278,15 +278,14 @@ pub async fn check_for_updates(app: AppHandle, updates: State<'_, Arc<Updates>>)
     Ok(updates.check(&app).await)
 }
 
-/// Downloads and installs the update the last check found. The installer closes the app, so this
-/// only returns when something went wrong.
+/// Downloads and installs the update the last check found. Installing closes or restarts the app.
 #[tauri::command]
-pub async fn install_update(updates: State<'_, Arc<Updates>>) -> Result<(), String> {
-    updates.install().await
+pub async fn install_update(app: AppHandle, updates: State<'_, Arc<Updates>>) -> Result<(), String> {
+    updates.install(&app).await
 }
 
-/// How this copy runs, for the companion window: a portable copy gets the release page instead of
-/// the installer, and a note on where its settings are.
+/// How this copy runs, for the companion window: a portable copy gets the release
+/// page as a fallback when an update fails, and a note on where its settings are.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallMode {
@@ -301,7 +300,7 @@ pub fn get_install_mode(mode: State<'_, Mode>) -> InstallMode {
     InstallMode { portable: mode.is_portable(), data_dir: mode.data_dir().map(|d| d.display().to_string()) }
 }
 
-/// Opens the latest release on GitHub, where a portable copy finds its new zip.
+/// Opens the latest release on GitHub, where a portable copy finds its new zip if updating fails.
 #[tauri::command]
 pub fn open_releases_page() -> Result<(), String> {
     crate::portable::open_releases_page()

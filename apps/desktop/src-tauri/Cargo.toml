@@ -35,6 +35,8 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 raw-window-handle = "0.6"
 reqwest.workspace = true
+# Unpacks the portable update; the updater plugin already brings the same version.
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 
 [dev-dependencies]

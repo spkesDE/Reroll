@@ -98,6 +98,9 @@ pub fn run() {
             // First, so that everything after it, the engine's own start included, is on record.
             let log_file = log_dir.and_then(|dir| logging::init(&dir));
             log::info!("install mode: {mode:?}");
+            if mode.is_portable() {
+                portable::remove_old_exe();
+            }
             let config_path = config_dir.join("config.json");
             let cache_dir = cache_dir.join("cdragon");
             let engine = Arc::new(Engine::new(config_path, cache_dir));

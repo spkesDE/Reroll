@@ -10,14 +10,14 @@
 //! something newer. Installing runs the NSIS installer in passive mode, which closes the app, so it
 //! is never started on its own: it would end whatever the user was doing, a game included.
 //!
-//! A portable copy checks the same feed but never installs: the installer would put a second copy
-//! beside it. The companion window offers the release page instead (`portable`).
+//! A portable copy follows the same feed under its own target, the signed portable zip, since the
+//! installer would put a second copy beside it. It swaps its executable and restarts (`portable`).
 
 use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::AppHandle;
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 /// Where the update check stands, for the companion window.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -79,7 +79,12 @@ impl Updates {
         }
         self.set(UpdateStatus::Checking);
         let current = app.package_info().version.to_string();
-        let result = match app.updater() {
+        let updater = if self.portable {
+            app.updater_builder().target(crate::portable::UPDATE_TARGET).build()
+        } else {
+            app.updater()
+        };
+        let result = match updater {
             Ok(updater) => updater.check().await,
             Err(e) => Err(e),
         };
@@ -101,19 +106,22 @@ impl Updates {
             Err(e) => {
                 log::warn!("update check failed: {e}");
                 *found = None;
-                UpdateStatus::Failed { message: format!("Could not check for updates: {e}") }
+                let message = match e {
+                    Error::TargetNotFound(_) if self.portable => {
+                        "The latest release has no portable update. Download it from the release page.".to_owned()
+                    }
+                    e => format!("Could not check for updates: {e}"),
+                };
+                UpdateStatus::Failed { message }
             }
         };
         self.set(status.clone());
         status
     }
 
-    /// Downloads the update the last check found, verifies it and runs its installer, which closes
-    /// the app. Returns only if that fails.
-    pub async fn install(&self) -> Result<(), String> {
-        if self.portable {
-            return Err("a portable copy is updated by downloading the new zip from the release page".into());
-        }
+    /// Downloads the update the last check found, verifies it and installs it, which closes the app:
+    /// the installer does, or a portable copy restarts as the new version.
+    pub async fn install(&self, app: &AppHandle) -> Result<(), String> {
         let mut found = self.found.lock().await;
         let Some(update) = found.take() else {
             return Err("no update to install: check for updates first".into());
@@ -123,20 +131,32 @@ impl Updates {
         log::info!("downloading update {version}");
 
         let mut downloaded = 0u64;
+        // `download` returns only bytes whose signature was made for this version.
         let result = update
-            .download_and_install(
+            .download(
                 |chunk, total| {
                     downloaded += chunk as u64;
                     self.set(UpdateStatus::Downloading { version: version.clone(), downloaded, total });
                 },
                 || {
-                    log::info!("update {version} downloaded and verified; starting the installer");
+                    log::info!("update {version} downloaded");
                     self.set(UpdateStatus::Installing { version: version.clone() });
                 },
             )
             .await;
+        let result = match result {
+            Ok(package) if self.portable => replace_portable(package).await,
+            Ok(package) => update.install(package).map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
         match result {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                if self.portable {
+                    log::info!("portable copy updated to {version}; restarting");
+                    app.request_restart();
+                }
+                Ok(())
+            }
             Err(e) => {
                 let message = format!("The update could not be installed: {e}");
                 log::warn!("{message}");
@@ -147,6 +167,13 @@ impl Updates {
             }
         }
     }
+}
+
+async fn replace_portable(package: Vec<u8>) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || crate::portable::replace_exe(&exe, &package))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

@@ -441,7 +441,7 @@ export type UpdateStatus =
 
 /** How this copy runs. Mirrors `commands::InstallMode` in the backend. */
 export interface InstallMode {
-  /** Started from the release zip: updates come from the release page, not the installer. */
+  /** Started from the release zip: updates swap the executable instead of running the installer. */
   portable: boolean;
   /** The `data` folder beside the executable, when settings are kept there. */
   dataDir: string | null;
