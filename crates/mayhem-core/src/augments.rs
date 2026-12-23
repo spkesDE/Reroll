@@ -92,6 +92,16 @@ pub struct Offer {
     pub shown_at: GameSeconds,
 }
 
+/// An offer that has left the screen, with what was seen of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosedOffer {
+    pub offer: Offer,
+    /// See [`OfferTracker::rerolled`].
+    pub rerolled: Vec<Vec<AugmentId>>,
+    /// When the cards went away: picked, hidden, or covered by another window.
+    pub closed_at: GameSeconds,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum OfferEvent {
@@ -138,9 +148,12 @@ pub struct OfferTracker {
     /// One per card of the current offer.
     pending_change: Vec<Option<(AugmentId, u32)>>,
     first_candidate: Option<OfferReading>,
-    /// The last offer that closed. The in-game button hides and re-shows the cards without
-    /// picking, so an offer that reappears with the same cards is the same stage, not a new one.
-    last_closed: Option<Offer>,
+    /// What was rerolled away on each card of the current offer. See [`Self::rerolled`].
+    rerolled: Vec<Vec<AugmentId>>,
+    /// The offers that closed, oldest first. The in-game button hides and re-shows the cards
+    /// without picking, so one that reappears with the same cards as the last is that offer
+    /// again, not a new one: it leaves this list and keeps its stage and its rerolls.
+    closed: Vec<ClosedOffer>,
     /// Every augment that has been on screen this game.
     ///
     /// An augment you rerolled away, and the two you did not take when you picked, are gone from
@@ -166,6 +179,18 @@ impl OfferTracker {
     /// Every augment seen on screen this game, rerolled or not.
     pub fn seen_augments(&self) -> &std::collections::BTreeSet<AugmentId> {
         &self.seen
+    }
+
+    /// For each card of the current offer, the augments seen on it before a reroll, oldest first.
+    /// Empty for a card no reroll was seen on, which is not proof there was none: the offer may
+    /// have been first read after it.
+    pub fn rerolled(&self) -> &[Vec<AugmentId>] {
+        &self.rerolled
+    }
+
+    /// The offers that have left the screen this game, oldest first.
+    pub fn closed(&self) -> &[ClosedOffer] {
+        &self.closed
     }
 
     fn remember(&mut self, slots: &[Option<AugmentId>]) {
@@ -209,8 +234,17 @@ impl OfferTracker {
                     self.first_candidate = Some(merged);
                     return None;
                 }
-                let reopened = self.last_closed.as_ref().filter(|last| same_cards(&last.slots, &merged.slots));
-                let stage = reopened.map_or(stage, |last| last.stage);
+                let reopened = self.closed.pop_if(|last| same_cards(&last.offer.slots, &merged.slots));
+                let stage = reopened.as_ref().map_or(stage, |last| last.offer.stage);
+                self.rerolled = vec![Vec::new(); merged.slots.len()];
+                if let Some(last) = reopened {
+                    self.rerolled = last.rerolled;
+                    for (i, (old, new)) in last.offer.slots.iter().zip(&merged.slots).enumerate() {
+                        if let (Some(old), Some(new)) = (*old, *new) {
+                            note_reroll(&mut self.rerolled[i], old, new);
+                        }
+                    }
+                }
                 self.pending_change = vec![None; merged.slots.len()];
                 let offer = Offer { stage, slots: merged.slots, shown_at: at };
                 self.remember(&offer.slots);
@@ -222,7 +256,11 @@ impl OfferTracker {
                     if self.hidden_streak >= self.cfg.close_after {
                         self.stages_seen = self.stages_seen.max(offer.stage);
                         self.pending_change = Default::default();
-                        self.last_closed = Some(offer.clone());
+                        self.closed.push(ClosedOffer {
+                            offer: offer.clone(),
+                            rerolled: std::mem::take(&mut self.rerolled),
+                            closed_at: at,
+                        });
                         return Some(OfferEvent::Closed { offer });
                     }
                     self.current = Some(offer);
@@ -237,13 +275,14 @@ impl OfferTracker {
                             changed = true;
                         }
                         (Some(old), Some(new)) if old == new => self.pending_change[i] = None,
-                        (Some(_), Some(new)) => {
+                        (Some(old), Some(new)) => {
                             let count = match self.pending_change[i] {
                                 Some((id, n)) if id == new => n + 1,
                                 _ => 1,
                             };
                             if count >= self.cfg.change_after {
                                 offer.slots[i] = Some(new);
+                                note_reroll(&mut self.rerolled[i], old, new);
                                 self.pending_change[i] = None;
                                 changed = true;
                             } else {
@@ -262,6 +301,18 @@ impl OfferTracker {
     /// Forget everything; call on game end.
     pub fn reset(&mut self) {
         *self = Self::new(self.cfg);
+    }
+}
+
+/// Records that a card went from `old` to `new`. A rerolled augment never comes back, so a card
+/// returning to one means the readings in between were wrong, and they are dropped.
+fn note_reroll(history: &mut Vec<AugmentId>, old: AugmentId, new: AugmentId) {
+    if old == new {
+        return;
+    }
+    match history.iter().position(|&id| id == new) {
+        Some(i) => history.truncate(i),
+        None => history.push(old),
     }
 }
 
@@ -451,6 +502,47 @@ mod tests {
             Some(OfferEvent::Shown { offer }) => assert_eq!(offer.stage, 2),
             other => panic!("{other:?}"),
         }
+    }
+
+    fn feed_n(t: &mut OfferTracker, n: usize, at: f64, reading: OfferReading) {
+        for _ in 0..n {
+            t.feed(at, reading.clone(), 1);
+        }
+    }
+
+    #[test]
+    fn a_reroll_is_recorded_on_its_card_and_survives_hiding() {
+        let mut t = OfferTracker::new(OfferTrackerConfig::default());
+        // The third card is only named later, which is not a reroll.
+        feed_n(&mut t, 2, 1.0, r(Some(1), Some(2), None));
+        feed_n(&mut t, 2, 2.0, r(Some(1), Some(2), Some(3)));
+        assert!(t.rerolled().iter().all(Vec::is_empty));
+        feed_n(&mut t, 2, 3.0, r(Some(1), Some(9), Some(3)));
+        assert_eq!(t.rerolled(), [vec![], vec![2], vec![]]);
+
+        feed_n(&mut t, 3, 4.0, OfferReading::none());
+        assert_eq!(t.closed().len(), 1);
+        assert_eq!((t.closed()[0].closed_at, &t.closed()[0].rerolled[1]), (4.0, &vec![2]));
+
+        // Back with another card changed: the same offer, both rerolls known.
+        feed_n(&mut t, 2, 5.0, r(Some(1), Some(9), Some(8)));
+        assert!(t.closed().is_empty());
+        assert_eq!(t.rerolled(), [vec![], vec![2], vec![3]]);
+
+        // Another offer starts without any.
+        feed_n(&mut t, 3, 6.0, OfferReading::none());
+        feed_n(&mut t, 2, 7.0, r(Some(4), Some(5), Some(6)));
+        assert_eq!(t.closed().len(), 1);
+        assert!(t.rerolled().iter().all(Vec::is_empty));
+    }
+
+    #[test]
+    fn a_misread_that_is_corrected_is_not_a_reroll() {
+        let mut t = OfferTracker::new(OfferTrackerConfig::default());
+        feed_n(&mut t, 2, 1.0, r(Some(1), Some(2), Some(3)));
+        feed_n(&mut t, 2, 2.0, r(Some(1), Some(9), Some(3)));
+        feed_n(&mut t, 2, 3.0, r(Some(1), Some(2), Some(3)));
+        assert!(t.rerolled()[1].is_empty(), "{:?}", t.rerolled());
     }
 
     #[test]

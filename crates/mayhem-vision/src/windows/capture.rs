@@ -103,6 +103,10 @@ impl ScreenCapture for GdiCapture {
         client_rect_on_screen(hwnd)
     }
 
+    fn game_in_front(&mut self) -> bool {
+        find_game_window().is_some_and(is_foreground)
+    }
+
     fn capture(&mut self, rect: &PixelRect) -> Result<RgbaImage, VisionError> {
         if rect.is_empty() {
             return Err(VisionError::RegionOutOfBounds);

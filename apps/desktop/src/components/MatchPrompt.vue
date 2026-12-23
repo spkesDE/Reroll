@@ -27,8 +27,9 @@ onScopeDispose(() => clearTimeout(timer));
       <span>
         <strong>Copy match for AI</strong>
         <small>
-          Your items and augments, teammates and enemies, with the question what
-          to build next. No player names.
+          Your items and augments, the offer with its rerolls, both teams and
+          common Mayhem builds, asking what to take and build next. No player
+          names.
         </small>
       </span>
       <button type="button" class="small-button" @click="copy">

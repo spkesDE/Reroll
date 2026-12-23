@@ -61,6 +61,8 @@ type DetectorConfigs = (FrameDetectorConfig, ButtonDetectorConfig, RerollDetecto
 /// Everything one tick needs, copied out under the lock.
 struct VisionJob {
     session_id: u64,
+    /// An augment offer is being tracked.
+    offer_open: bool,
     clock: GameClock,
     layout: AugmentLayout,
     frame_cfg: FrameDetectorConfig,
@@ -78,6 +80,7 @@ impl VisionJob {
         let game = st.game.as_ref().filter(|g| g.is_mayhem)?;
         Some(Self {
             session_id: game.id,
+            offer_open: game.offers.current().is_some(),
             clock: game.clock,
             layout: st.tuning.augment_layout,
             frame_cfg: st.tuning.frame_detector,
@@ -163,6 +166,11 @@ impl<C: ScreenCapture, O: OcrEngine> VisionWorker<C, O> {
             self.last_anvil = None;
             return;
         };
+        // An open offer cannot change while the player is in another window, and that window may
+        // cover the cards - ours even lists augments by name, to be read as a reroll. Hold it.
+        if job.offer_open && !self.capture.game_in_front() {
+            return;
+        }
         let now_local = engine.now();
         let out = self.run_job(&job, now_local);
         self.update_rate();
@@ -528,6 +536,7 @@ mod tests {
     }
     use league_api::lcd::{ActivePlayer, AllGameData, GameData, Player};
     use mayhem_core::augments::{OfferTracker, OfferTrackerConfig};
+    use mayhem_core::geometry::PixelRect;
     use mayhem_vision::capture::StillCapture;
     use mayhem_vision::ocr::ScriptedOcr;
     use mayhem_vision::RgbaImage;
@@ -599,6 +608,49 @@ mod tests {
 
     fn gold_offer() -> RgbaImage {
         image::load_from_memory(GOLD_OFFER_1080P).unwrap().to_rgba8()
+    }
+
+    /// The game with its augment cards up, until another window covers them.
+    struct Covered {
+        game: StillCapture,
+        in_front: bool,
+    }
+
+    impl ScreenCapture for Covered {
+        fn game_client_rect(&mut self) -> Result<PixelRect, VisionError> {
+            self.game.game_client_rect()
+        }
+        fn capture(&mut self, rect: &PixelRect) -> Result<RgbaImage, VisionError> {
+            self.game.capture(rect)
+        }
+        fn game_in_front(&mut self) -> bool {
+            self.in_front
+        }
+    }
+
+    #[test]
+    fn an_open_offer_is_held_while_another_window_is_in_front() {
+        let engine = engine_in_mayhem_game(115.0);
+        let names = ["Scopier Weapons", "Vulnerability", "Combusting Interest"];
+        let capture = Covered { game: StillCapture { frame: gold_offer() }, in_front: true };
+        let mut w = VisionWorker::new(capture, Box::new(move || Ok(ScriptedOcr::new(names))));
+        let open = || engine.lock().game.as_ref().unwrap().offers.current().is_some();
+        w.tick(&engine);
+        w.tick(&engine);
+        assert!(open());
+
+        let blank = RgbaImage::new(1920, 1080);
+        w.capture = Covered { game: StillCapture { frame: blank }, in_front: false };
+        for _ in 0..5 {
+            w.tick(&engine);
+        }
+        assert!(open(), "covered, not closed");
+
+        w.capture.in_front = true;
+        for _ in 0..5 {
+            w.tick(&engine);
+        }
+        assert!(!open(), "back in the game the cards are gone");
     }
 
     #[test]

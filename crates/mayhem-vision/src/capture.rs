@@ -11,6 +11,10 @@ pub trait ScreenCapture {
     fn game_client_rect(&mut self) -> Result<PixelRect, VisionError>;
     /// Captures `rect` (physical screen pixels).
     fn capture(&mut self, rect: &PixelRect) -> Result<RgbaImage, VisionError>;
+    /// Is the game the window being used? When it is not, others may be drawn over it.
+    fn game_in_front(&mut self) -> bool {
+        true
+    }
 }
 
 /// Serves a still image as if it were the game window. Used to calibrate from a screenshot and to
